@@ -174,7 +174,11 @@ jobs:
         run: |
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern '*.mcpb' --pattern SHA256SUMS
           sha256sum --check --ignore-missing SHA256SUMS 2>/dev/null || shasum -a 256 --check --ignore-missing SHA256SUMS
-          unzip -q keyline-mcp-*.mcpb -d bundle
+          # The system's tar reads a zip on both; Git Bash's doesn't, and Windows runners have no unzip.
+          tar=tar
+          if [ "$RUNNER_OS" = Windows ]; then tar=$SYSTEMROOT/System32/tar.exe; fi
+          mkdir bundle
+          "$tar" -xf keyline-mcp-*.mcpb -C bundle
           init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
           reply=$(echo "$init" | bundle/server/${{ matrix.exe }} '--no-motion=${user_config.stills_only}' --folder '${user_config.folders}' --data "$RUNNER_TEMP/data" | head -n 1)
           echo "$reply"

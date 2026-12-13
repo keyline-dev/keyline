@@ -46,7 +46,8 @@ runs:
         curl -fsSL "$url/SHA256SUMS" -o SHA256SUMS
         grep " $file\$" SHA256SUMS > want
         if command -v sha256sum > /dev/null; then sha256sum -c want; else shasum -a 256 -c want; fi
-        if [ "$RUNNER_OS" = Windows ]; then unzip -q "$file"; else tar xzf "$file"; fi
+        # Windows' own tar reads a .zip; Git Bash's doesn't, and runners have no unzip.
+        if [ "$RUNNER_OS" = Windows ]; then "$SYSTEMROOT/System32/tar.exe" -xf "$file"; else tar xzf "$file"; fi
         bin="$dir/$name"
         if command -v cygpath > /dev/null; then bin=$(cygpath -w "$bin"); fi
         echo "$bin" >> "$GITHUB_PATH"
