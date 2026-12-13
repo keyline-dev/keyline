@@ -395,10 +395,17 @@ impl Server {
                         };
                         // What the file holds, so the agent needn't open it (a
                         // model sees only an animation's first frame).
-                        let heard = sound
-                            && matches!(format, Format::Mp4 | Format::Webm)
-                            && !crate::video::audio::sources(&scene, &assets).is_empty();
-                        let mut facts = facts(&scene, &size, format, used_fps, bytes.len(), heard);
+                        let heard = (sound && matches!(format, Format::Mp4 | Format::Webm))
+                            .then(|| crate::video::audio::mix(&scene, &size, &assets).facts())
+                            .flatten();
+                        let mut facts = facts(
+                            &scene,
+                            &size,
+                            format,
+                            used_fps,
+                            bytes.len(),
+                            heard.as_deref(),
+                        );
                         if let Some(shows) = shows {
                             // Before the size: `(1080×1920, at rest, shot s1, 212 KB)`.
                             let at = facts.rfind(", ").unwrap_or(facts.len());
@@ -688,7 +695,7 @@ fn facts(
     format: Format,
     fps: f32,
     bytes: usize,
-    sound: bool,
+    sound: Option<&str>,
 ) -> String {
     let mut out = format!("{}×{}", size.width.round(), size.height.round());
     // A PDF's page is in points, and its photos' print resolution matters.
@@ -717,8 +724,8 @@ fn facts(
                 ", plays once"
             });
         }
-        if sound {
-            out.push_str(", with sound");
+        if let Some(sound) = sound {
+            let _ = write!(out, ", {sound}");
         }
         if let Some(h) = crate::anim::shots::held(scene) {
             let _ = write!(out, ", last shot held {}s", (h * 10.0).round() / 10.0);

@@ -72,6 +72,14 @@ pub struct Placed<'a> {
 }
 
 impl Placed<'_> {
+    /// Calls `f` with this layer and every one drawn under it.
+    pub fn walk(&self, f: &mut impl FnMut(&Placed)) {
+        f(self);
+        for c in &self.children {
+            c.walk(f);
+        }
+    }
+
     /// Top of the drawn text; see [`Placed::text_origin`].
     pub fn text_top(&self) -> f32 {
         self.text_origin().1

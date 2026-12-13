@@ -116,6 +116,22 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
             rename(o, from, "minLength");
         }
     }
+    // One stretch of speech on its own, or each as `{start, end}`
+    // or `{from, to}`.
+    if kind == Some("video")
+        && let Some(speech) = o.get_mut("speech")
+    {
+        if speech.is_object() || speech.get(0).is_some_and(Value::is_number) {
+            *speech = json!([speech]);
+        }
+        for s in speech.as_array_mut().into_iter().flatten() {
+            for (from, to) in [("start", "end"), ("from", "to")] {
+                if let (Some(a), Some(b)) = (s.get(from), s.get(to)) {
+                    *s = json!([a, b]);
+                }
+            }
+        }
+    }
     // `flex: 1` on a child: its share of the free space.
     if let Some(n) = o.remove("flex") {
         o.entry("flexGrow").or_insert(n);

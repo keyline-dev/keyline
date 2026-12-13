@@ -276,6 +276,171 @@ async fn a_soundtrack_plays_under_the_video_cut_to_its_length() {
     mcp.stop().await;
 }
 
+/// The mean level of a file's sound over `secs` from `start`, dB; silence
+/// is about -91.
+fn level(file: &str, start: f32, secs: f32) -> f32 {
+    let out = Command::new("ffmpeg")
+        .args(["-hide_banner", "-i", file, "-vn", "-af"])
+        .arg(format!(
+            "atrim={start}:{},asetpts=N/SR/TB,volumedetect",
+            start + secs
+        ))
+        .args(["-f", "null", "-"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&out.stderr).into_owned();
+    let level = log.split("mean_volume: ").nth(1);
+    level
+        .and_then(|l| l.split(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no level in {log}"))
+}
+
+/// A scene with one clip, `one`: a second of blue with a tone.
+async fn one_clip(name: &str, create: Value) -> (Mcp, String) {
+    let dir = scratch(name);
+    let mcp = Mcp::start_args(name, &["--folder", dir.to_str().unwrap()]).await;
+    let reply = mcp.ok("scene_create", create).await;
+    let id = reply.split(' ').next().unwrap().to_owned();
+    let file = clip(&dir, "one", "color=c=#3A86FF:s=320x180:r=10", 440);
+    mcp.ok(
+        "asset_add",
+        json!({"sceneId": id, "id": "one", "path": file.to_str().unwrap()}),
+    )
+    .await;
+    (mcp, id)
+}
+
+#[tokio::test]
+async fn a_clip_after_a_silent_shot_is_heard_from_its_shot_on() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let (mcp, id) = one_clip("late-sound", json!({"sizes": ["320x180"], "fps": 10})).await;
+    mcp.ok("layer_add", json!({"sceneId": id, "layers": [
+        {"type": "shot", "duration": 1, "children": [{"type": "rect", "width": 100, "height": 100}]},
+        {"type": "shot", "duration": 1, "children": [{"type": "video", "asset": "one", "width": "fill", "height": "fill"}]}]}))
+        .await;
+    for format in ["mp4", "webm"] {
+        let reply = mcp
+            .ok("render", json!({"sceneId": id, "format": format}))
+            .await;
+        assert!(reply.contains("with sound"), "{reply}");
+        let file = reply.split_whitespace().nth(1).unwrap();
+        let (before, during) = (level(file, 0.0, 0.9), level(file, 1.1, 0.8));
+        assert!(before < -60.0, "{format}: silent first shot: {before} dB");
+        assert!(during > -30.0, "{format}: the clip is heard: {during} dB");
+    }
+    mcp.stop().await;
+}
+
+#[tokio::test]
+async fn a_soundtrack_trimmed_past_its_end_is_silent_under_the_clips() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let create = json!({"sizes": ["320x180"], "duration": 1, "fps": 10});
+    let (mcp, id) = one_clip("past-end", create).await;
+    mcp.ok(
+        "layer_add",
+        json!({"sceneId": id, "layers": [
+        {"type": "video", "asset": "one", "width": "fill", "height": "fill"}]}),
+    )
+    .await;
+    mcp.ok("layer_update", json!({"sceneId": id, "ops": [{"target": {"scene": true}, "set": {"audio": {"asset": "one", "trimStart": 30}}}]}))
+        .await;
+    for format in ["mp4", "webm"] {
+        let reply = mcp
+            .ok("render", json!({"sceneId": id, "format": format}))
+            .await;
+        let heard = level(reply.split_whitespace().nth(1).unwrap(), 0.1, 0.8);
+        assert!(heard > -30.0, "{format}: the clip is heard: {heard} dB");
+    }
+    mcp.stop().await;
+}
+
+#[tokio::test]
+async fn a_size_is_heard_as_it_is_drawn() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let sizes =
+        json!([{"id": "a", "width": 320, "height": 180}, {"id": "b", "width": 180, "height": 320}]);
+    let (mcp, id) = one_clip(
+        "size-sound",
+        json!({"sizes": sizes, "duration": 1, "fps": 10}),
+    )
+    .await;
+    mcp.ok("layer_add", json!({"sceneId": id, "layers": [
+        {"type": "video", "asset": "one", "width": "fill", "height": "fill", "media": {"b": {"hidden": true}}}]}))
+        .await;
+    let reply = mcp
+        .ok("render", json!({"sceneId": id, "format": "mp4"}))
+        .await;
+    let line = |size: &str| reply.lines().find(|l| l.starts_with(size)).unwrap();
+    assert!(line("a ").contains("with sound"), "{reply}");
+    assert!(!line("b ").contains("with sound"), "{reply}");
+    assert_eq!(
+        streams(line("b ").split_whitespace().nth(1).unwrap()),
+        ["video"]
+    );
+    mcp.stop().await;
+}
+
+#[tokio::test]
+async fn the_music_drops_while_a_clip_talks_and_comes_back() {
+    if !have_ffmpeg() {
+        return;
+    }
+    // The clip's own tone is turned off, so only the music is measured; its
+    // `speech` is in the file's time, a second before the video's.
+    let (mcp, id) = one_clip("duck", json!({"sizes": ["320x180"], "fps": 10})).await;
+    let song = scratch("duck").join("song.wav");
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=330:d=9"])
+        .arg(&song)
+        .status()
+        .unwrap();
+    assert!(made.success(), "ffmpeg made the song");
+    let path = song.to_str().unwrap();
+    mcp.ok(
+        "asset_add",
+        json!({"sceneId": id, "id": "song", "path": path}),
+    )
+    .await;
+    mcp.ok("layer_add", json!({"sceneId": id, "layers": [
+        {"type": "shot", "duration": 2, "children": [{"type": "rect", "width": 100, "height": 100}]},
+        {"type": "shot", "duration": 4, "children": [{"id": "dana", "type": "video", "asset": "one", "loop": true,
+            "volume": 0, "speech": [0, 1], "width": "fill", "height": "fill"}]},
+        {"type": "shot", "duration": 2, "children": [{"type": "rect", "width": 100, "height": 100}]}]}))
+        .await;
+    let set = |audio: Value| json!({"sceneId": id, "ops": [{"target": {"scene": true}, "set": {"audio": audio}}]});
+    mcp.ok("layer_update", set(json!("song"))).await;
+    for (format, duck, drop) in [("mp4", 0.2, 14.0), ("webm", 0.5, 6.0)] {
+        // Changes the soundtrack there is, without naming it again.
+        mcp.ok("layer_update", set(json!({"duck": duck}))).await;
+        let reply = mcp
+            .ok("render", json!({"sceneId": id, "format": format}))
+            .await;
+        let says = format!("with sound, music at {}% 2–6s", duck * 100.0);
+        assert!(reply.contains(&says), "{reply}");
+        let file = reply.split_whitespace().nth(1).unwrap();
+        let (before, under, after) = (
+            level(file, 0.2, 1.4),
+            level(file, 2.1, 3.8),
+            level(file, 6.7, 1.2),
+        );
+        assert!(
+            (before - under - drop).abs() < 1.0,
+            "{format}: {before} then {under} dB"
+        );
+        assert!(
+            (before - after).abs() < 1.0,
+            "{format}: back from {before} to {after} dB"
+        );
+    }
+    mcp.stop().await;
+}
+
 /// The size of the file a render reply's first line names, and the line.
 async fn render_mp4(mcp: &Mcp, id: &str, extra: Value) -> (u64, String) {
     let mut args = json!({"sceneId": id, "format": "mp4"});

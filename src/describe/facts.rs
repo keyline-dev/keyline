@@ -20,20 +20,13 @@ pub fn facts(scene: &Scene) -> String {
 /// [`facts`] for some of the sizes (a render of only those). Every shot
 /// counts, not only the first, which a still shows.
 pub fn facts_for(scene: &Scene, sizes: &[&Size]) -> String {
-    fn walk<'a>(placed: &'a [Placed<'a>], f: &mut impl FnMut(&'a Placed<'a>)) {
-        for p in placed {
-            f(p);
-            walk(&p.children, f);
-        }
-    }
     let mut smallest = Vec::new();
     let mut upscaled = Vec::new();
     for &size in sizes {
         let sized = scene.for_size(size);
         let mut min: Option<(f32, String)> = None;
         for (view, ..) in super::views(&sized, &super::unplayed(scene, size)) {
-            let placed = layout(&view, size);
-            walk(&placed, &mut |p| match (&p.text, &p.layer.kind) {
+            let mut note = |p: &Placed| match (&p.text, &p.layer.kind) {
                 (Some((_, fit)), _) if min.as_ref().is_none_or(|(px, _)| fit.font_size < *px) => {
                     min = Some((fit.font_size, p.layer.id.clone()));
                 }
@@ -49,7 +42,10 @@ pub fn facts_for(scene: &Scene, sizes: &[&Size]) -> String {
                     }
                 }
                 _ => {}
-            });
+            };
+            for p in &layout(&view, size) {
+                p.walk(&mut note);
+            }
         }
         if let Some((px, id)) = min {
             smallest.push(format!("{} {}px ({id})", size.id, px_label(px)));

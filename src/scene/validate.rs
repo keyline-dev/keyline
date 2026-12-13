@@ -32,6 +32,9 @@ impl Scene {
             if a.volume < 0.0 || a.trim_start < 0.0 || a.fade_in < 0.0 || a.fade_out < 0.0 {
                 return Err("audio: volume, trimStart, fadeIn and fadeOut must be ≥ 0".into());
             }
+            if a.duck.is_some_and(|d| !valid(d, 0.0, 1.0)) {
+                return Err("audio: duck is the level under speech, 0 to 1".into());
+            }
         }
         let top: Vec<&str> = self
             .layers
@@ -66,19 +69,6 @@ impl Scene {
         self.walk(&mut |l| {
             if l.time.shot.is_some() && !top.contains(&l.id.as_str()) {
                 shot_error = Some(format!("{}: shots are top-level layers", l.id));
-            }
-            if let Kind::Video {
-                start,
-                delay,
-                speed,
-                ..
-            } = l.kind
-                && (start < 0.0 || delay < 0.0 || !(0.01..=100.0).contains(&speed))
-            {
-                shot_error = Some(format!(
-                    "{}: trimStart and delay are 0 s or more, playbackRate 0.01 to 100",
-                    l.id
-                ));
             }
         });
         if let Some(e) = shot_error {
@@ -284,6 +274,27 @@ impl Scene {
         {
             return Err(format!("{asset} is a sound; play it as the scene's audio"));
         }
+        if let Kind::Video {
+            start,
+            delay,
+            speed,
+            volume,
+            speech,
+            ..
+        } = &l.kind
+        {
+            if *start < 0.0 || *delay < 0.0 || *volume < 0.0 || !(0.01..=100.0).contains(speed) {
+                return Err(
+                    "trimStart, delay and volume are 0 or more, playbackRate 0.01 to 100".into(),
+                );
+            }
+            if speech.iter().flatten().any(|[a, b]| *a < 0.0 || a >= b) {
+                return Err(
+                    "speech is [[start, end], …], seconds into the clip, each start before its end"
+                        .into(),
+                );
+            }
+        }
         check_lengths(l)?;
         super::check::look(self, l)?;
         super::check::mask(self, l)?;
@@ -470,7 +481,11 @@ mod tests {
             "layers": [{"id": "v", "type": "video", "asset": "v", "delay": -1}]
         }))
         .unwrap();
-        assert!(s.validate().unwrap_err().contains("delay are 0 s or more"));
+        assert!(
+            s.validate()
+                .unwrap_err()
+                .contains("delay and volume are 0 or more")
+        );
         let s: Scene = serde_json::from_value(json!({
             "width": 100, "height": 100, "sizes": [{"id": "a", "width": 100, "height": 100}],
             "layers": [{"id": "a", "type": "frame", "shot": {"duration": 1}},

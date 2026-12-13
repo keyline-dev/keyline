@@ -89,6 +89,18 @@ pub enum Kind {
             with = "sound"
         )]
         audio: bool,
+        /// Loudness of the clip's own sound, 1 as recorded (1).
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        volume: f32,
+        /// When somebody talks, `[start, end]` in seconds of the clip's
+        /// file: the soundtrack drops then. Without it, all of the clip's
+        /// sound counts once the soundtrack ducks; `[]` is never.
+        #[serde(
+            default,
+            deserialize_with = "spans",
+            skip_serializing_if = "Option::is_none"
+        )]
+        speech: Option<Vec<[f32; 2]>>,
     },
     /// Text, sized by its box like iOS `UILabel`.
     #[serde(rename_all = "camelCase")]
@@ -463,6 +475,14 @@ pub enum FitPath {
     /// Stretched to the box on each axis (CSS `object-fit: fill`).
     #[serde(rename = "fill")]
     Stretch,
+}
+
+/// `speech` as `[[start, end], …]`.
+fn spans<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<[f32; 2]>>, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    v.map(serde_json::from_value).transpose().map_err(|_| {
+        serde::de::Error::custom("speech is [[start, end], …], seconds into the clip's file")
+    })
 }
 
 /// `muted` as a sound flag: `muted: true` is no sound.

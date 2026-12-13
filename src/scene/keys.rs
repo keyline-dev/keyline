@@ -26,6 +26,8 @@ impl Kind {
                 "playbackRate",
                 "loop",
                 "muted",
+                "volume",
+                "speech",
             ],
             Kind::Text { .. } => &[
                 "text",

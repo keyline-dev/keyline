@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Result, anyhow};
 
+use super::audio::Source;
 use crate::scene::{Scene, Size};
 
 /// A video container and codec.
@@ -62,13 +63,18 @@ pub fn render_video(
     max_kb: Option<u32>,
 ) -> Result<Video> {
     let rate = Rate::Quality(quality.clamp(1, 100));
+    let clips = if sound {
+        super::audio::mix(scene, size, assets_dir).sources
+    } else {
+        Vec::new()
+    };
     let bytes = encode_once(
         scene,
         size,
         fps,
         assets_dir,
         container,
-        sound,
+        &clips,
         Encode {
             rate,
             strict: false,
@@ -96,11 +102,7 @@ pub fn render_video(
     let hardware = container == Container::Mp4
         && super::h264_encoder(&super::ffmpeg().map_err(|e| anyhow!(e))?) != "libx264";
     let secs = f64::from(crate::anim::shots::length(scene).unwrap_or(1.0)).max(0.1);
-    let audio = if sound && !super::audio::sources(scene, assets_dir).is_empty() {
-        160.0
-    } else {
-        0.0
-    };
+    let audio = if clips.is_empty() { 0.0 } else { 160.0 };
     let encode = |rate, strict, software| {
         encode_once(
             scene,
@@ -108,7 +110,7 @@ pub fn render_video(
             fps,
             assets_dir,
             container,
-            sound,
+            &clips,
             Encode {
                 rate,
                 strict,
@@ -259,7 +261,7 @@ fn encode_once(
     fps: f32,
     assets_dir: &Path,
     container: Container,
-    sound: bool,
+    clips: &[Source],
     Encode {
         rate,
         strict,
@@ -282,12 +284,7 @@ fn encode_once(
     cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
         .args(["-f", "rawvideo", "-pix_fmt", "rgba"])
         .args(["-s", &format!("{w}x{h}"), "-r", &fps.to_string(), "-i", "-"]);
-    let clips = if sound {
-        super::audio::sources(scene, assets_dir)
-    } else {
-        Vec::new()
-    };
-    let audio = (!clips.is_empty()).then(|| super::audio::ffmpeg_args(&clips));
+    let audio = (!clips.is_empty()).then(|| super::audio::ffmpeg_args(clips));
     // H.264 and VP9 want even sides.
     let mut graph = "[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2[v]".to_owned();
     if let Some((input, filter)) = &audio {
@@ -409,6 +406,15 @@ fn encode_once(
     // not in what was fed, so an encoder that stops early can't pass.
     let written = super::probe::video_frames(&out).map_err(|e| anyhow!(e))?;
     all_frames(written, count, container)?;
+    // Sound that starts anywhere else has no usable times: players skip it.
+    if audio.is_some() {
+        let start = super::probe::audio_start(&out).map_err(|e| anyhow!(e))?;
+        if start.is_none_or(|s| s.abs() > 1.0) {
+            return Err(anyhow!(
+                "ffmpeg wrote sound that won't play; update ffmpeg, or render with muted: true"
+            ));
+        }
+    }
     Ok(std::fs::read(&out)?)
 }
 

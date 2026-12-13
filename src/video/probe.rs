@@ -26,6 +26,28 @@ pub fn video_frames(file: &Path) -> Result<usize, String> {
         .map_err(|_| "ffprobe can't count the video's frames".to_owned())
 }
 
+/// When a file's first audio stream starts, seconds; `None` without one, or
+/// when it has no start time.
+///
+/// # Errors
+/// No ffprobe, or a file it can't read.
+pub fn audio_start(file: &Path) -> Result<Option<f64>, String> {
+    let out = Command::new(super::ffprobe()?)
+        .args(["-v", "error", "-select_streams", "a:0"])
+        .args(["-show_entries", "stream=start_time", "-of", "csv=p=0"])
+        .arg(file)
+        .output()
+        .map_err(|e| format!("can't run ffprobe: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(format!(
+            "ffprobe can't read the video's sound: {}",
+            why.lines().last().unwrap_or("no message")
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().parse().ok())
+}
+
 /// The first video stream's `(width, height, clip)`; `(0, 0, clip)` for a
 /// sound file (MP3, M4A, WAV); `None` for anything else (an unknown file, a
 /// still image).
@@ -157,6 +179,12 @@ mod tests {
             .success();
         assert!(made, "ffmpeg made the clip");
         assert_eq!(video_frames(&file), Ok(50));
+        assert_eq!(audio_start(&file), Ok(None), "it has no sound");
         let _ = std::fs::remove_file(&file);
+        let e = audio_start(&file).unwrap_err();
+        assert!(
+            e.starts_with("ffprobe can't read the video's sound: "),
+            "{e}"
+        );
     }
 }

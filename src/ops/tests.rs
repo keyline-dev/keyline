@@ -298,8 +298,53 @@ fn a_soundtrack_is_set_by_its_asset_alone_and_reset_by_null() {
     let e =
         update_layers(&mut s, Shared::default(), &[set(json!({"audio": "photo"}))]).unwrap_err();
     assert!(e.contains("audio: photo isn't a sound"), "{e}");
+    // Without an asset, the one there is changes; `null` resets a field.
+    let change = |v: Value| set(json!({"audio": v}));
+    let ops = [
+        change(json!({"volume": 0.4, "duck": true})),
+        change(json!({"fadeOut": 2, "volume": null})),
+    ];
+    update_layers(&mut s, Shared::default(), &ops).unwrap();
+    let a = s.audio.clone().unwrap();
+    assert_eq!(
+        (a.asset.as_str(), a.volume, a.duck, a.fade_out),
+        ("song", 1.0, Some(0.2), 2.0)
+    );
+    let e = update_layers(&mut s, Shared::default(), &[change(json!({"duck": "low"}))]);
+    assert!(e.unwrap_err().contains("duck is a level from 0 to 1"));
     update_layers(&mut s, Shared::default(), &[set(json!({"audio": null}))]).unwrap();
     assert_eq!(s.audio, None);
+    let e = update_layers(&mut s, Shared::default(), &[change(json!({"duck": 0.2}))]);
+    assert!(e.unwrap_err().contains("audio: needs an asset"));
+}
+
+#[test]
+fn speech_reads_one_stretch_and_named_pairs() {
+    let mut s = scene();
+    s.assets.insert(
+        "v".into(),
+        serde_json::from_value(json!({"sha256": "v", "width": 10, "height": 10,
+            "clip": {"duration": 30, "fps": 30, "audio": true}}))
+        .unwrap(),
+    );
+    let mut speech = |v: Value| -> Result<Value, String> {
+        let layer = json!({"type": "video", "asset": "v", "speech": v});
+        let ids = add_layers(&mut s, Shared::default(), vec![layer])?;
+        let l = s.layers.iter().find(|l| l.id == ids[0]).unwrap();
+        Ok(serde_json::to_value(l).unwrap()["speech"].clone())
+    };
+    for one in [
+        json!([13, 17]),
+        json!([[13, 17]]),
+        json!({"start": 13, "end": 17}),
+        json!([{"start": 13, "end": 17}]),
+        json!([{"from": 13, "to": 17}]),
+    ] {
+        assert_eq!(speech(one).unwrap(), json!([[13.0, 17.0]]));
+    }
+    assert_eq!(speech(json!([])).unwrap(), json!([]));
+    let e = speech(json!("0:13-0:17")).unwrap_err();
+    assert!(e.contains("speech is [[start, end], …]"), "{e}");
 }
 
 #[test]

@@ -171,6 +171,33 @@ pub struct Soundtrack {
     /// Seconds it takes to fall to silence at the video's end (0).
     #[serde(default, skip_serializing_if = "defaults::is_zero")]
     pub fade_out: f32,
+    /// Its level while somebody talks in a clip, 0–1 of `volume`: `true` is
+    /// 0.2, `false` is 1 (no drop). Without it, 0.2 when a clip has any
+    /// `speech`, else 1.
+    #[serde(
+        default,
+        deserialize_with = "duck",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub duck: Option<f32>,
+}
+
+/// A soundtrack's level under speech when none is given: 14 dB down.
+pub const DUCK: f32 = 0.2;
+
+/// `duck` as a level, or as `true` or `false`.
+fn duck<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged, expecting = "duck is a level from 0 to 1, or true or false")]
+    enum Given {
+        On(bool),
+        Level(f32),
+    }
+    Ok(Option::<Given>::deserialize(d)?.map(|g| match g {
+        Given::On(true) => DUCK,
+        Given::On(false) => 1.0,
+        Given::Level(l) => l,
+    }))
 }
 
 /// A video clip's timing.

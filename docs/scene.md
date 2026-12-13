@@ -210,6 +210,8 @@ A clip added with `asset_add`, drawn like an image and under any layers above it
 | `playbackRate` | number | 1 | 0.01–100: 0.5 is slow motion |
 | `loop` | boolean | false | Repeat the clip until the scene ends; otherwise its last frame holds |
 | `muted` | boolean | false | Leaves the clip's own sound out of MP4 and WebM output |
+| `volume` | number | 1 | Loudness of the clip's own sound; 1 is as recorded. It levels clips recorded louder or quieter than the others |
+| `speech` | list of `[start, end]`, Seconds | none | When somebody talks, in the clip file's own time, so it holds however the clip is trimmed, sped up or moved: the [soundtrack](#soundtrack) drops then. `[]` is never |
 
 A clip's sound plays with its pictures: from `trimStart`, at `playbackRate`, looping with it, and only while its shot is on; several clips' sounds are mixed. Stills (`time`, or a scene at rest) show the clip's frame at that moment.
 
@@ -697,11 +699,20 @@ Frames clip their children, animated ones included: give a frame `clipsContent: 
 |---|---|---|---|
 | `asset` | asset id | required | An MP3, M4A or WAV added with `asset_add`, or a video clip whose sound plays |
 | `volume` | number | 1 | Loudness; 1 is as recorded |
+| `duck` | 0–1, or boolean | 0.2 when a clip has any `speech` (`[]` is none), else off | Its level while somebody talks, as a share of `volume`: 0.2 is 14 dB quieter, 0.5 is 6. `true` is 0.2, `false` is off |
 | `trimStart` | Seconds | 0 | Where in the sound to begin |
 | `fadeIn` | Seconds | 0 | Rise from silence at the start |
 | `fadeOut` | Seconds | 0 | Fall to silence at the video's end |
 
-Set it with `layer_update`'s `{target: {scene: true}, set: {audio: …}}`; `music`, `soundtrack` or an asset id alone read as it, and `null` removes it. A sound shorter than the video ends in silence. Animated PNG and GIF have no sound; `render`'s `muted` leaves it out of video.
+Set it with `layer_update`'s `{target: {scene: true}, set: {audio: …}}`; `music`, `soundtrack` or an asset id alone read as it, and `null` removes it. A change without an `asset` (`{audio: {duck: 0.3}}`) keeps the rest as it is; one with an `asset` replaces it. A sound shorter than the video ends in silence. Animated PNG and GIF have no sound; `render`'s `muted` leaves it out of video.
+
+To keep music under people talking, say when they talk: `speech` on each [clip](#video), in the clip file's own seconds.
+
+```json
+{"type": "video", "asset": "dana", "trimStart": 10, "volume": 1.4, "speech": [[13, 17], [19.5, 24]]}
+```
+
+The music drops over the 0.3 s before the talking starts and returns over the 0.6 s after it ends; stretches closer than that are one drop. It follows the times given, not the sound, so a game's noise behind the voice doesn't hold it down. Once it drops for one clip, a clip without `speech` counts as talking for as long as it's heard (never at `volume` 0): give it `"speech": []`, or `muted`, when nobody does. [`render`'s reply](tools.md#render) says when the music drops, and names a clip none of whose `speech` is played (times counted from the video's start, say, rather than the file's).
 
 ### Shots and transitions
 
@@ -749,12 +760,12 @@ A scene keyline saved (its `assets` by `sha256`) loads as a template too.
 A change that breaks any of these rules is refused whole, with a one-line error ([tools.md](tools.md#errors)); what the layout does at each size (overflow, clipping, contrast) is never refused, but reported as [problems](tools.md#problem-lines).
 
 - Unknown fields, in layers and in every object inside them.
-- Values of the wrong type or out of range: opacity 0–1, `fontWeight` 100–900 in 100s, `minimumScaleFactor` above 0 and at most 1, `flexGrow` ≥ 0, polygon `sides` ≥ 3, video `playbackRate` 0.01–100, sizes at least 1 px with `scale` above 0.
+- Values of the wrong type or out of range: opacity 0–1, `fontWeight` 100–900 in 100s, `minimumScaleFactor` above 0 and at most 1, `flexGrow` ≥ 0, polygon `sides` ≥ 3, video `playbackRate` 0.01–100, `duck` 0–1, a `speech` start before its end, sizes at least 1 px with `scale` above 0.
 - Values whose unit was likely mistaken: a `lineHeight` above 4 (px, not × `fontSize`), a motion `duration` of 100 or more that's longer than the scene (ms, not seconds).
 - Layout fields on a frame that isn't a stack or grid (`padding` without `flexDirection`), and `margin` without `place`.
 - An unknown token, style, component, asset, parent frame or `media` key; a duplicate layer id.
 - Shots that aren't top level, have no positive `duration`, or whose transition is longer than a shot it joins; `split` on anything but text; `count` on a layer whose text has no `{{n}}`; `draw` or `count` on split text.
-- An `audio` asset without sound, or a negative `volume`, `trimStart`, `fadeIn` or `fadeOut`; a sound used as an image or video.
+- An `audio` asset without sound, or a negative `volume` (a clip's too), `trimStart`, `fadeIn` or `fadeOut`; a sound used as an image or video.
 
 | Limit | Value |
 |---|---|

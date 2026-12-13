@@ -36,6 +36,15 @@ pub(super) fn set_scene(scene: &mut Scene, set: &Map<String, Value>) -> Result<(
             "audio" | "music" | "soundtrack" => {
                 scene.audio = Some(match v {
                     Value::String(asset) => read(k, &serde_json::json!({"asset": asset}))?,
+                    // Without an asset, a change to the soundtrack there is.
+                    Value::Object(change) if !change.contains_key("asset") => {
+                        let mut now = serde_json::to_value(&scene.audio).unwrap_or_default();
+                        if now.is_null() {
+                            return Err(format!("{k}: needs an asset, a sound from asset_add"));
+                        }
+                        super::merge_patch(&mut now, v);
+                        read(k, &now)?
+                    }
                     _ => read(k, v)?,
                 });
             }
