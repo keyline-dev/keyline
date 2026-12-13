@@ -18,7 +18,7 @@ Nothing about your designs is sent anywhere: renders are drawn locally, and no m
 
 ## The website
 
-keyline.dev is a static site on Cloudflare Pages, with no cookies and no analytics. Pages load fonts from Google Fonts, and the home page reads the latest release from GitHub's API.
+keyline.dev is a static site on Cloudflare Pages, with no cookies. It counts visits with Cloudflare Web Analytics, which sets no cookies and doesn't fingerprint visitors. Pages load fonts from Google Fonts, and the home page reads the latest release from GitHub's API.
 
 ## Contact
 
