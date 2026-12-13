@@ -11,7 +11,7 @@ Each design's scene and renders are files in a folder of its own in the workspac
 keyline connects to the network only for these:
 
 - **Google Fonts** (`fonts.googleapis.com`, `fonts.gstatic.com`): when a design uses a font that isn't installed, keyline downloads it once and caches it. The request names the font family; Google sees your IP address. [Google's privacy policy](https://policies.google.com/privacy) applies.
-- **URLs the agent gives it**: an image, video, sound or template added by URL is downloaded from that address. Private and local addresses are refused.
+- **URLs the agent gives it**: an image, video, sound or template added by URL is downloaded from that address, and a copy is kept in the data folder. When the URL is used again, keyline asks that address whether the file changed, and downloads it again only if it did or if the server can't say. Only a hash of the URL is kept with the copy, not the URL. Private and local addresses are refused.
 - **GitHub** (`github.com`): the Claude Code plugin, when `keyline-mcp` isn't installed, downloads the release matching its version once from GitHub Releases and checks it against the release's `SHA256SUMS`. [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement) applies.
 
 Nothing about your designs is sent anywhere: renders are drawn locally, and no model generates pixels.

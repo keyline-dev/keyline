@@ -321,6 +321,56 @@ async fn an_asset_gone_from_the_store_is_flagged_before_rendering() {
 }
 
 #[tokio::test]
+async fn a_url_that_cant_be_fetched_is_named_and_a_kept_copy_is_said() {
+    use keyline_mcp::store::sha256_hex;
+    let mcp = Mcp::start("url-down").await;
+    // Kept from a download before; `.invalid` never resolves, as a server
+    // that's down or a machine offline.
+    let keep = |url: &str, bytes: &[u8]| {
+        let sha = sha256_hex(bytes);
+        std::fs::write(mcp.data.join("assets").join(&sha), bytes).unwrap();
+        let dir = mcp.data.join("downloads");
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = json!({"sha256": sha, "from": ""}).to_string();
+        std::fs::write(dir.join(sha256_hex(url.as_bytes()) + ".json"), record).unwrap();
+    };
+    let (photo, template) = ("http://files.invalid/a.png", "http://files.invalid/t.json");
+    keep(photo, &photo_png());
+    keep(
+        template,
+        json!({"sizes": ["100x50"], "assets": {"p": "a.png"}, "layers": [
+            {"type": "image", "asset": "p", "width": 100, "height": 50}]})
+        .to_string()
+        .as_bytes(),
+    );
+
+    // The template and its image are both said to be kept copies.
+    let reply = mcp.ok("scene_create", json!({"url": template})).await;
+    let id = reply.split(' ').next().unwrap().to_owned();
+    for url in [template, photo] {
+        let note = format!("\nnote: can't fetch {url}: can't resolve files.invalid");
+        assert!(reply.contains(&note), "{reply}");
+    }
+    let add = |url: &str| json!({"sceneId": id, "id": "a", "url": url});
+    let reply = mcp.ok("asset_add", add(photo)).await;
+    let (first, note) = reply.split_once('\n').unwrap();
+    assert!(first.starts_with("a ") && first.ends_with(" v1"), "{reply}");
+    assert!(note.ends_with("which may be out of date"), "{reply}");
+
+    let e = mcp
+        .call("asset_add", add("http://files.invalid/b.png?key=secret"))
+        .await
+        .unwrap_err();
+    assert!(
+        e.contains("can't fetch http://files.invalid/b.png: ")
+            && e.contains("; check the url, or add the file by path")
+            && !e.contains("secret"),
+        "{e}"
+    );
+    mcp.stop().await;
+}
+
+#[tokio::test]
 async fn a_caption_that_fades_in_is_not_called_unreadable() {
     let mcp = Mcp::start("fade-contrast").await;
     let id = mcp

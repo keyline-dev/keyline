@@ -523,8 +523,9 @@ async fn without_ffmpeg_video_is_refused_and_apng_still_works() {
         )
         .await;
     assert!(
-        created.contains("\nvideo off: no ffmpeg"),
-        "said up front: {created}"
+        created.contains("\nvideo off: no ffmpeg; install it (")
+            && created.contains(keyline_mcp::video::INSTALL),
+        "said up front, with how to install it: {created}"
     );
     let id = created.split(' ').next().unwrap().to_owned();
     mcp.ok(

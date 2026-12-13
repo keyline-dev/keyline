@@ -13,9 +13,22 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+/// How to install ffmpeg on this system. Windows gives a new PATH only to
+/// programs started after the install.
+pub const INSTALL: &str = if cfg!(target_os = "macos") {
+    "brew install ffmpeg"
+} else if cfg!(windows) {
+    "winget install ffmpeg, then restart this app"
+} else {
+    "apt install ffmpeg"
+};
+
 /// What to say when a call needs ffmpeg and there is none.
-pub const MISSING: &str = "video needs ffmpeg: install it (brew install ffmpeg, apt install ffmpeg) \
-or pass --ffmpeg <path>; stills, apng and gif work without it";
+fn missing() -> String {
+    format!(
+        "video needs ffmpeg: install it ({INSTALL}) or pass --ffmpeg <path>; stills, apng and gif work without it"
+    )
+}
 
 /// Video settings from the command line.
 #[derive(Debug, Default)]
@@ -41,11 +54,11 @@ fn settings() -> &'static Settings {
 /// on every call, so installing it needs no restart.
 ///
 /// # Errors
-/// [`MISSING`] when there is none.
+/// How to install it, when there is none.
 pub fn ffmpeg() -> Result<PathBuf, String> {
     match &settings().ffmpeg {
         Some(p) if p.is_file() => Ok(p.clone()),
-        Some(_) => Err(MISSING.into()),
+        Some(_) => Err(missing()),
         None => on_path("ffmpeg"),
     }
 }
@@ -53,7 +66,7 @@ pub fn ffmpeg() -> Result<PathBuf, String> {
 /// The ffprobe program, next to ffmpeg or on the PATH.
 ///
 /// # Errors
-/// [`MISSING`] when there is none.
+/// How to install it, when there is none.
 pub fn ffprobe() -> Result<PathBuf, String> {
     if let Ok(f) = ffmpeg()
         && let Some(dir) = f.parent()
@@ -73,7 +86,7 @@ fn on_path(name: &str) -> Result<PathBuf, String> {
         .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
         .map(|d| d.join(&exe))
         .find(|p| p.is_file())
-        .ok_or_else(|| MISSING.into())
+        .ok_or_else(missing)
 }
 
 /// Hardware H.264 encoders worth trying on this platform, best first.
@@ -128,7 +141,7 @@ mod tests {
     fn a_missing_ffmpeg_says_how_to_get_it() {
         let e = super::on_path("keyline-no-such-tool").unwrap_err();
         assert!(
-            e.contains("brew install ffmpeg")
+            e.contains(super::INSTALL)
                 && e.contains("--ffmpeg <path>")
                 && e.contains("apng and gif work")
                 && !e.contains('\\'),

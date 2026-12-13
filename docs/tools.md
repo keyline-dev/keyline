@@ -142,7 +142,7 @@ instagram-portrait /…/sfc5e3bbb5b/renders/instagram-portrait-v3.jpg quality 11
 | `path` | string | | Or a template file in a [workspace](#workspace) folder |
 | `tokens` | object | | The template's variables to set, `{name: value}` |
 
-Reply: the new scene's id and version, and its folder (under the home folder written `~/…`). From a template, also its variables, then `ok` or [problem lines](#problem-lines), so a value that doesn't fit shows at once. When ffmpeg can't be found (and motion is on), a second line says so up front, so the agent doesn't plan a video it can't make:
+Reply: the new scene's id and version, and its folder (under the home folder written `~/…`). From a template, also its variables, then `ok` or [problem lines](#problem-lines), so a value that doesn't fit shows at once. When ffmpeg can't be found (and motion is on), a second line says so up front, with how to install it on this system, so the agent doesn't plan a video it can't make:
 
 ```text
 summer-sale v0 in ~/keyline/summer-sale tokens: accent, headline, price ok
@@ -150,7 +150,7 @@ summer-sale v0 in ~/keyline/summer-sale tokens: accent, headline, price ok
 
 ```text
 sfc5e3bbb5b v0 in ~/keyline/sfc5e3bbb5b
-video off: no ffmpeg (install it or pass --ffmpeg); apng, gif work
+video off: no ffmpeg; install it (brew install ffmpeg) or pass --ffmpeg <path>; apng, gif work
 ```
 
 ## asset_add
@@ -171,6 +171,13 @@ Reply: the asset's id, its intrinsic size and the scene version; for a clip, als
 photo 864×530 v1
 beach 1920×1080 12.5s 30fps sound v2
 song sound 184.3s v3
+```
+
+When a URL's server can't be reached or fails and a [copy kept from before](#data-directory) stands in, a second line says which URL and why; `scene_create` says the same for a template and each of its files:
+
+```text
+photo 864×530 v1
+note: can't fetch https://example.com/photo.jpg: HTTP 503 Service Unavailable; used the copy kept from before, which may be out of date
 ```
 
 ## layer_add
@@ -286,7 +293,7 @@ A moving format gives its length, frame count and frame rate; GIF and APNG also 
 
 ## Templates and variants
 
-A template is a scene file ([its format](scene.md#template-files)) that `scene_create` loads by `url` or `path`, the same way `asset_add` loads an image. Its images are added as assets, `tokens` sets its variables, and any other `scene_create` input (`sizes`, `background` …) replaces the template's. Nothing else is kept: the template stays wherever it came from. A token named in `tokens` that the template doesn't have is an error that lists the ones it has.
+A template is a scene file ([its format](scene.md#template-files)) that `scene_create` loads by `url` or `path`, the same way `asset_add` loads an image. Its images are added as assets, `tokens` sets its variables, and any other `scene_create` input (`sizes`, `background` …) replaces the template's. The design has no tie to the template, which stays wherever it came from; one loaded by `url` is kept like [any file added by URL](#data-directory). A token named in `tokens` that the template doesn't have is an error that lists the ones it has.
 
 `render` with `rows` makes variants: each row of token values is applied as `layer_update` with those `tokens` would, to a copy, and rendered, so a row changes every field bound to its tokens, sentences and image assets included; the saved scene doesn't change. A key that isn't one of the scene's tokens is an error naming the row and the tokens there are. `preview` shows the first row.
 
@@ -379,7 +386,11 @@ The workspace is the folders given with `--folder`, else `~/keyline`, created on
 
 ### Data directory
 
-Assets are kept under `<data>/assets/` by content hash, and downloaded fonts under `<data>/fonts/`. Scenes made before design folders stay under `<data>/scenes/`, their renders under `<data>/renders/<sceneId>/`, and still open by id.
+Assets are kept under `<data>/assets/` by content hash, and downloaded fonts under `<data>/fonts/`.
+
+A file or template added by URL is kept there too, with a small record under `<data>/downloads/`, named by the URL's hash and never holding the URL itself, which may be a signed link. Adding the same URL again, in any design, asks its server whether the file changed (by its `ETag` or `Last-Modified`) and downloads it only if it did, or if the server gives neither. If the server can't be reached or fails (5xx), the kept copy is used. Any other error, such as 403, 404 or 410, is an error, and the URL's record is dropped. Deleting `downloads/` makes every URL new. `keyline-mcp render` neither reads nor writes these records.
+
+Scenes made before design folders stay under `<data>/scenes/`, their renders under `<data>/renders/<sceneId>/`, and still open by id.
 
 ### Fonts
 
@@ -387,7 +398,7 @@ Inter is bundled. A `fontFamily` that isn't installed is fetched from [Google Fo
 
 ### ffmpeg
 
-Video clips, sounds, and MP4 and WebM output need [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`, `apt install ffmpeg`), run as a separate program. It's looked up on every call that needs it (`--ffmpeg`, else the PATH), so it can be installed without a restart. Without it, those calls are refused with how to install it, `scene_create` says `video off` up front, and everything else works, APNG and GIF included.
+Video clips, sounds, and MP4 and WebM output need [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`, `apt install ffmpeg`, `winget install ffmpeg`), run as a separate program. It's looked up on every call that needs it (`--ffmpeg`, else the PATH), so it can be installed without a restart. Without it, those calls are refused with how to install it, `scene_create` says `video off` and the same up front, and everything else works, APNG and GIF included.
 
 ## Security
 
@@ -420,6 +431,8 @@ layers[0]: unknown token {{blue}}; tokens: brand, headline
 row 2: no token headlin; tokens: accent, headline
 layers[0]: token {{big}} doesn't suit fontSize: invalid type: string "huge", expected f32
 give exactly one of url, path or base64
+can't fetch https://example.com/photo.jpg: HTTP 404 Not Found; check the url, or add the file by path
+template asset logo: can't fetch https://example.com/logo.svg: HTTP 403 Forbidden; check the url, or add the file by path
 video layer intro: its clip stopped decoding at 2.0s (File ended prematurely); re-encode or replace the clip
 the mp4 has 80 of its 125 frames: the encoder lost some; render again, or pass --encoder software
 ```

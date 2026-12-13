@@ -1,7 +1,9 @@
 //! Templates: a scene file, loaded by url or path the way an asset is. Its
 //! images are named by url, or by a path relative to the file, and are added
-//! as assets; `tokens` given with it fill its variables. Nothing is kept
-//! but the new scene: the file stays wherever its owner keeps it.
+//! as assets; `tokens` given with it fill its variables. The new scene has no
+//! tie to the file, which stays wherever its owner keeps it; one from a url
+//! is kept as any download is (`crate::fetch`), and checked for changes each
+//! time it's used.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +12,7 @@ use serde_json::{Map, Value};
 
 use super::handlers::MAX_VIDEO_BYTES;
 use super::{SceneCreateArgs, Server, err};
-use crate::fetch::{MAX_ASSET_BYTES, fetch};
+use crate::fetch::{Fetched, MAX_ASSET_BYTES, fetch};
 use crate::scene::{Asset, Color, SCHEMA_VERSION, Scene, SizeSpec};
 
 /// What a template's relative names resolve against.
@@ -42,12 +44,19 @@ const FIELDS: &[&str] = &[
 
 impl Server {
     /// The scene the template at `a.url` or `a.path` describes, with `a`'s
-    /// own fields (sizes, background, tokens …) over the template's.
-    pub(super) async fn template(&self, a: SceneCreateArgs) -> Result<Scene, String> {
+    /// own fields (sizes, background, tokens …) over the template's, and a
+    /// note for each file whose server was down.
+    pub(super) async fn template(
+        &self,
+        a: SceneCreateArgs,
+    ) -> Result<(Scene, Vec<String>), String> {
+        let mut kept = Vec::new();
         let (bytes, base) = match (&a.url, &a.path) {
             (Some(url), None) => {
                 let base = Url::parse(url).map_err(|e| format!("bad url {url}: {e}"))?;
-                (fetch(url).await.map_err(err)?, Base::Url(base))
+                let file = fetch(url, &self.store).await.map_err(err)?;
+                kept.extend(file.note);
+                (file.bytes, Base::Url(base))
             }
             (None, Some(path)) => {
                 let bytes = self.reads.read(path, MAX_ASSET_BYTES)?;
@@ -99,11 +108,12 @@ impl Server {
         for (id, v) in map(take("assets"), "assets")? {
             let asset = match v {
                 Value::String(name) => {
-                    let bytes = self
-                        .asset_bytes(&name, &base)
+                    let file = self
+                        .asset_file(&name, &base)
                         .await
                         .map_err(|e| format!("template asset {id}: {e}"))?;
-                    self.ingest(&bytes, false)
+                    kept.extend(file.note);
+                    self.ingest(&file.bytes, false)
                         .map_err(|e| format!("template asset {id}: {e}"))?
                 }
                 // A scene saved by keyline names its assets by content hash.
@@ -158,20 +168,22 @@ impl Server {
         // tokens bound, and the whole scene validated.
         crate::ops::add_layers(&mut scene, shared, layers)?;
         scene.version = 0;
-        Ok(scene)
+        Ok((scene, kept))
     }
 
-    /// The bytes of a template's image `name`: a URL, or a path relative to
-    /// the template. A template from the web never reads local files.
-    async fn asset_bytes(&self, name: &str, base: &Base) -> Result<Vec<u8>, String> {
+    /// A template's image `name`: a URL, or a path relative to the template. A template from the web never reads local files.
+    async fn asset_file(&self, name: &str, base: &Base) -> Result<Fetched, String> {
         let web = name.starts_with("http://") || name.starts_with("https://");
         match base {
             Base::Url(url) => {
                 let url = url.join(name).map_err(|e| format!("bad url {name}: {e}"))?;
-                fetch(url.as_str()).await.map_err(err)
+                fetch(url.as_str(), &self.store).await.map_err(err)
             }
-            Base::Dir(_) if web => fetch(name).await.map_err(err),
-            Base::Dir(dir) => self.reads.read(dir.join(name), MAX_VIDEO_BYTES),
+            Base::Dir(_) if web => fetch(name, &self.store).await.map_err(err),
+            Base::Dir(dir) => self
+                .reads
+                .read(dir.join(name), MAX_VIDEO_BYTES)
+                .map(Fetched::new),
         }
     }
 }

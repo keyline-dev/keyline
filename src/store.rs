@@ -64,6 +64,12 @@ impl Store {
         self.root.join("assets")
     }
 
+    /// Where the URLs downloaded before are recorded. `None` without a
+    /// workspace: `keyline-mcp render` keeps nothing for next time.
+    pub fn downloads_dir(&self) -> Option<PathBuf> {
+        (!self.workspace.is_empty()).then(|| self.root.join("downloads"))
+    }
+
     /// A fresh scene id.
     pub fn new_scene_id(&self) -> String {
         let nanos = SystemTime::now()

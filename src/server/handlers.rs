@@ -41,10 +41,10 @@ impl Server {
     ) -> Result<(String, String), String> {
         let template = a.url.is_some() || a.path.is_some();
         let name = a.name.clone();
-        let scene = if template {
+        let (scene, kept) = if template {
             self.template(a).await?
         } else {
-            blank(a)?
+            (blank(a)?, Vec::new())
         };
         let fonts = self.scene_fonts(&scene).await?;
         let (id, dir) = self.store.create(name.as_deref(), &scene).map_err(err)?;
@@ -70,18 +70,30 @@ impl Server {
             // The facts and hints an edit's reply carries, so a loaded
             // template (and the CLI) gets them too.
             out.push_str(&super::notes(&scene, &resolved));
+            for note in kept {
+                let _ = write!(out, "\n{note}");
+            }
         }
         // Said up front, so the agent doesn't plan a video it can't make;
         // looked up now, since ffmpeg can be installed while the server runs.
         if self.motion && crate::video::ffmpeg().is_err() {
-            out.push_str("\nvideo off: no ffmpeg (install it or pass --ffmpeg); apng, gif work");
+            let _ = write!(
+                out,
+                "\nvideo off: no ffmpeg; install it ({}) or pass --ffmpeg <path>; apng, gif work",
+                crate::video::INSTALL
+            );
         }
         Ok((id, out))
     }
 
     pub(super) async fn asset_add_impl(&self, a: AssetAddArgs) -> Result<String, String> {
+        let mut note = String::new();
         let bytes = match (&a.url, &a.path, &a.base64) {
-            (Some(url), None, None) => fetch(url).await.map_err(err)?,
+            (Some(url), None, None) => {
+                let file = fetch(url, &self.store).await.map_err(err)?;
+                note = file.note.map_or_else(String::new, |n| format!("\n{n}"));
+                file.bytes
+            }
             // Local files may be video, so their limit is video's.
             (None, Some(path), None) => self.reads.read(path, MAX_VIDEO_BYTES)?,
             (None, None, Some(b64)) => {
@@ -108,7 +120,7 @@ impl Server {
         if let (Some(c), 0.0) = (clip, width) {
             // A sound file: no picture to measure.
             let secs = (c.duration * 10.0).round() / 10.0;
-            return Ok(format!("{id} sound {secs}s v{}", scene.version));
+            return Ok(format!("{id} sound {secs}s v{}{note}", scene.version));
         }
         let length = clip.map_or_else(String::new, |c| {
             format!(
@@ -118,7 +130,10 @@ impl Server {
                 if c.audio { " sound" } else { "" }
             )
         });
-        Ok(format!("{id} {width}×{height}{length} v{}", scene.version))
+        Ok(format!(
+            "{id} {width}×{height}{length} v{}{note}",
+            scene.version
+        ))
     }
 
     /// Stores an image or video's `bytes` and measures it. `inline` bytes
