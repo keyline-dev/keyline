@@ -23,6 +23,8 @@ pub(super) fn views(scene: &Scene, unplayed: &[usize]) -> Vec<(Scene, f32, bool)
             for &(j, ..) in &shots {
                 view.layers[j].hidden = j != i;
             }
+            // Its clips start with it, as when it's drawn.
+            crate::anim::delay_clips(&mut view.layers[i], start);
             let settled = if n == 0 {
                 0.0
             } else {

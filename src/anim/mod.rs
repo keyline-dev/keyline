@@ -117,7 +117,7 @@ pub fn drawn(l: &Layer) -> Option<f32> {
 
 /// Starts the clips in `l` `by` seconds later: a shot's clips play from
 /// the shot's start.
-fn delay_clips(l: &mut Layer, by: f32) {
+pub(crate) fn delay_clips(l: &mut Layer, by: f32) {
     if let Kind::Video { delay, .. } = &mut l.kind {
         *delay += by;
     }

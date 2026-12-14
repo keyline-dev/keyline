@@ -33,6 +33,10 @@ pub fn at(scene: &Scene, t: f32, assets_dir: &Path) -> (Scene, Vec<Needed>) {
         extra: &mut Vec<(String, crate::scene::Asset)>,
     ) {
         for l in layers {
+            // A shot that isn't on screen at `t`: its clips aren't opened.
+            if l.hidden {
+                continue;
+            }
             if let Kind::Video {
                 asset,
                 fit,
@@ -53,6 +57,7 @@ pub fn at(scene: &Scene, t: f32, assets_dir: &Path) -> (Scene, Vec<Needed>) {
                     key: key.clone(),
                     file: dir.join(&a.sha256),
                     time: clip_time(t, *start, *delay, *speed, *looping, clip.duration),
+                    start: *start,
                     size: (a.width, a.height),
                 });
                 extra.push((key.clone(), a.clone()));
@@ -109,7 +114,33 @@ pub fn has_video(scene: &Scene) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::clip_time;
+    use super::{at, clip_time};
+    use crate::scene::Scene;
+
+    #[test]
+    fn only_the_shot_on_screen_needs_its_clips_frames() {
+        let clip = |id: &str, trim: f32| {
+            serde_json::json!({"id": id, "type": "frame", "shot": {"duration": 1}, "children": [
+                {"id": format!("{id}-clip"), "type": "video", "asset": "v", "trimStart": trim}]})
+        };
+        let scene: Scene = serde_json::from_value(serde_json::json!({
+            "width": 10, "height": 10, "sizes": [{"id": "a", "width": 10, "height": 10}],
+            "assets": {"v": {"sha256": "v", "width": 10, "height": 10,
+                "clip": {"duration": 9, "fps": 30, "audio": false}}},
+            "layers": [clip("one", 2.0), clip("two", 5.0), clip("three", 7.0)]}))
+        .unwrap();
+        let needed = |t: f32| -> Vec<(String, f32, f32)> {
+            let moved = crate::anim::at_time(&scene, t, &scene.sizes[0]);
+            let (_, needed) = at(&moved, t, "/a".as_ref());
+            needed
+                .into_iter()
+                .map(|n| (n.key, n.start, n.time))
+                .collect()
+        };
+        assert_eq!(needed(0.5), [("video:one-clip".into(), 2.0, 2.5)]);
+        assert_eq!(needed(1.5), [("video:two-clip".into(), 5.0, 5.5)]);
+        assert_eq!(needed(2.25), [("video:three-clip".into(), 7.0, 7.25)]);
+    }
 
     #[test]
     fn clip_time_follows_start_delay_speed_and_loop() {

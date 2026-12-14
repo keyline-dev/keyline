@@ -76,6 +76,9 @@ pub const SHEET_MAX_WIDTH: f32 = 2000.0;
 /// with any clips' frames of that moment.
 fn frame(scene: &Scene, size: &Size, t: Option<f32>, px: f32, assets_dir: &Path) -> Result<Image> {
     if crate::video::frame::has_video(scene) {
+        // As at that moment: which shot is on, and when its clips started.
+        let moved = t.map(|t| crate::anim::at_time(scene, t, size));
+        let scene = moved.as_ref().unwrap_or(scene);
         let (at, frames) = crate::video::frame::still(scene, size, t.unwrap_or(0.0), assets_dir)?;
         return super::render_image_with(&at, size, px, assets_dir, false, frames);
     }

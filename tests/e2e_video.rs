@@ -18,6 +18,7 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use base64::Engine as _;
 use common::Mcp;
 use common::golden::check_golden;
 use serde_json::{Value, json};
@@ -176,6 +177,85 @@ async fn three_clips_play_as_shots_with_titles_and_sound() {
     assert!(webm.ends_with(".webm"), "{reply}");
     assert_eq!(streams(webm), ["video"], "muted leaves sound out");
     assert!(!reply.contains("with sound"), "{reply}");
+    mcp.stop().await;
+}
+
+/// Two one-second shots, each a clip: blue, then black turning white
+/// halfway, with a white title over the second.
+async fn two_shots(name: &str) -> (Mcp, String, String) {
+    let dir = scratch(name);
+    let mcp = Mcp::start_args(name, &["--folder", dir.to_str().unwrap()]).await;
+    let reply = mcp
+        .ok("scene_create", json!({"sizes": ["320x180"], "fps": 10}))
+        .await;
+    let id = reply.split(' ').next().unwrap().to_owned();
+    let turns = "color=c=black:s=320x180:r=10,drawbox=c=white:t=fill:replace=1:enable='gte(t,0.5)'";
+    for (asset, source) in [("blue", "color=c=#3A86FF:s=320x180:r=10"), ("turns", turns)] {
+        let file = clip(&dir, asset, source, 440);
+        mcp.ok(
+            "asset_add",
+            json!({"sceneId": id, "id": asset, "path": file.to_str().unwrap()}),
+        )
+        .await;
+    }
+    let shot = |asset: &str, over: Value| {
+        json!({"type": "shot", "duration": 1, "children": [
+            {"type": "video", "asset": asset, "width": "fill", "height": "fill"}, over]})
+    };
+    let title = json!({"id": "title", "type": "text", "text": "Hello", "x": 10, "y": 10,
+        "fontSize": 30, "color": "#FFFFFF"});
+    let dot = json!({"type": "rect", "width": 4, "height": 4, "fill": "#FFFFFF"});
+    let added = mcp
+        .ok(
+            "layer_add",
+            json!({"sceneId": id, "layers": [shot("blue", dot), shot("turns", title)]}),
+        )
+        .await;
+    (mcp, id, added)
+}
+
+#[tokio::test]
+async fn text_over_a_later_shots_clip_is_judged_as_the_shot_starts() {
+    if !have_ffmpeg() {
+        return;
+    }
+    // White on black as its shot starts; the clip's own last moment, which
+    // isn't on screen then, is white.
+    let (mcp, _, added) = two_shots("shot-contrast").await;
+    assert!(!added.contains("warn contrast"), "{added}");
+    mcp.stop().await;
+}
+
+#[tokio::test]
+async fn a_video_preview_shows_each_shot() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let (mcp, id, _) = two_shots("shot-preview").await;
+    let result = mcp
+        .call_raw(
+            "render",
+            json!({"sceneId": id, "format": "mp4", "preview": true}),
+        )
+        .await;
+    let sheet = result.content.iter().find_map(|c| c.as_image()).unwrap();
+    let sheet = base64::engine::general_purpose::STANDARD
+        .decode(&sheet.data)
+        .unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(sheet))
+        .read_info()
+        .unwrap();
+    let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    // The middle of the first cell, and of the last.
+    let px = |x: usize| {
+        let at = info.height as usize / 2 * info.line_size + x * info.color_type.samples();
+        [buf[at], buf[at + 1], buf[at + 2]]
+    };
+    let (first, last) = (px(100), px(info.width as usize - 100));
+    let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 12);
+    assert!(near(first, [0x3A, 0x86, 0xFF]), "the blue shot: {first:?}");
+    assert!(near(last, [255; 3]), "the second shot, its end: {last:?}");
     mcp.stop().await;
 }
 

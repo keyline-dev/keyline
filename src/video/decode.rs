@@ -21,6 +21,9 @@ pub struct Needed {
     pub file: PathBuf,
     /// Seconds into the clip.
     pub time: f32,
+    /// Where the layer starts in the clip (`trimStart`), s: nothing before
+    /// it is decoded.
+    pub start: f32,
     /// The clip's size, px.
     pub size: (f32, f32),
 }
@@ -44,9 +47,23 @@ struct Reader {
 }
 
 impl Reader {
-    fn open(name: String, file: &Path, fps: f32, (w, h): (usize, usize)) -> Result<Reader> {
-        let mut child = Command::new(super::ffmpeg().map_err(|e| anyhow!(e))?)
-            .args(["-v", "error", "-i"])
+    /// Opens `file` at frame `from`: a clip used from its middle isn't
+    /// decoded from its start.
+    fn open(
+        name: String,
+        file: &Path,
+        fps: f32,
+        (w, h): (usize, usize),
+        from: usize,
+    ) -> Result<Reader> {
+        let mut command = Command::new(super::ffmpeg().map_err(|e| anyhow!(e))?);
+        command.args(["-v", "error"]);
+        if from > 0 {
+            #[expect(clippy::cast_precision_loss, reason = "a frame index, far below 2^24")]
+            command.args(["-ss", &format!("{:.4}", from as f32 / fps)]);
+        }
+        let mut child = command
+            .arg("-i")
             .arg(file)
             .args(["-vf", &format!("fps={fps},scale={w}:{h}")])
             .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
@@ -73,7 +90,7 @@ impl Reader {
             h,
             fps,
             name,
-            next: 0,
+            next: from,
             last: None,
             errors,
         })
@@ -166,6 +183,7 @@ impl Clips {
         let mut out = HashMap::new();
         for n in needed {
             let index = (n.time * self.fps + 1e-3).floor().max(0.0) as usize;
+            let from = (n.start * self.fps + 1e-3).floor().max(0.0) as usize;
             let behind = self.readers.get(&n.key).is_some_and(|r| r.next > index + 1);
             if behind || !self.readers.contains_key(&n.key) {
                 let scale = (self.max_side / n.size.0.max(n.size.1)).min(1.0);
@@ -175,8 +193,16 @@ impl Clips {
                     .key
                     .strip_prefix("video:")
                     .map_or_else(|| n.key.clone(), |id| format!("video layer {id}"));
-                let reader =
-                    Reader::open(name, &n.file, self.fps, (side(n.size.0), side(n.size.1)))?;
+                let sides = (side(n.size.0), side(n.size.1));
+                let open = |from| Reader::open(name.clone(), &n.file, self.fps, sides, from);
+                let from = from.min(index);
+                let mut reader = open(from)?;
+                // Nothing to show from a start at the clip's very end: its
+                // last frame holds, which only reading from the beginning
+                // finds (as it does where a damaged clip stops).
+                if from > 0 && reader.frame(index).is_err() {
+                    reader = open(0)?;
+                }
                 self.readers.insert(n.key.clone(), reader);
             }
             if let Some(r) = self.readers.get_mut(&n.key) {
@@ -222,13 +248,53 @@ mod tests {
         Some(file)
     }
 
-    fn at(file: PathBuf, time: f32) -> Result<HashMap<String, Image>> {
+    fn at(file: &Path, time: f32) -> Result<HashMap<String, Image>> {
+        trimmed(file, 0.0, time)
+    }
+
+    /// The frame at `time` of a layer that starts at `start` in the clip.
+    fn trimmed(file: &Path, start: f32, time: f32) -> Result<HashMap<String, Image>> {
         Clips::new(25.0, 160.0).frames(&[Needed {
             key: "video:intro".into(),
-            file,
+            file: file.to_owned(),
             time,
+            start,
             size: (160.0, 120.0),
         }])
+    }
+
+    #[test]
+    fn a_trimmed_clip_shows_the_frames_it_would_read_from_its_beginning() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(file) = clip(dir.path(), false) else {
+            return;
+        };
+        let px = |start: f32, time: f32| {
+            let frames = trimmed(&file, start, time).unwrap();
+            let image = &frames["video:intro"];
+            image.peek_pixels().unwrap().bytes().unwrap().to_vec()
+        };
+        for time in [2.0, 2.4, 3.96] {
+            assert!(px(2.0, time) == px(0.0, time), "at {time} s");
+        }
+        assert!(px(2.0, 2.0) != px(2.0, 2.4), "it moves on");
+        // Trimmed to its end, or past it: the last frame, as before.
+        for start in [3.99, 4.0, 9.0] {
+            assert!(px(start, start) == px(0.0, 3.96), "from {start} s");
+        }
+    }
+
+    #[test]
+    fn a_trimmed_clip_cut_short_says_where_it_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(file) = clip(dir.path(), true) else {
+            return;
+        };
+        let e = trimmed(&file, 3.0, 3.5).unwrap_err().to_string();
+        assert!(
+            e.starts_with("video layer intro: its clip stopped decoding at 2.0s ("),
+            "{e}"
+        );
     }
 
     #[test]
@@ -236,7 +302,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("keyline-decode-cut-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let Some(file) = clip(&dir, true) else { return };
-        let e = at(file, 3.0).unwrap_err().to_string();
+        let e = at(&file, 3.0).unwrap_err().to_string();
         assert!(
             e.starts_with("video layer intro: its clip stopped decoding at 2.0s ("),
             "{e}"
@@ -251,7 +317,7 @@ mod tests {
         let Some(file) = clip(&dir, false) else {
             return;
         };
-        assert!(at(file, 5.0).unwrap().contains_key("video:intro"));
+        assert!(at(&file, 5.0).unwrap().contains_key("video:intro"));
     }
 
     #[test]
