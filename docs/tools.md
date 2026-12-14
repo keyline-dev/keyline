@@ -1,10 +1,10 @@
 # MCP tools reference
 
-keyline-mcp exposes six tools. This page lists each tool's inputs and the exact shape of its replies, and how the server is configured. What the fields of a scene mean is in the [scene format reference](scene.md); the ideas behind both are in [concepts.md](concepts.md). The `layer_add` tool description carries a compact version of the scene format for the agent.
+keyline-mcp exposes seven tools. This page lists each tool's inputs and the exact shape of its replies, and how the server is configured. What the fields of a scene mean is in the [scene format reference](scene.md); the ideas behind both are in [concepts.md](concepts.md). The `layer_add` tool description carries a compact version of the scene format for the agent.
 
 - [Conventions](#conventions)
 - [Replies](#replies): problem lines, markers, facts, drawn text, output files
-- The tools: [`scene_create`](#scene_create) · [`asset_add`](#asset_add) · [`layer_add`](#layer_add) · [`layer_update`](#layer_update) · [`scene_describe`](#scene_describe) · [`render`](#render)
+- The tools: [`scene_create`](#scene_create) · [`asset_add`](#asset_add) · [`layer_add`](#layer_add) · [`layer_update`](#layer_update) · [`scene_describe`](#scene_describe) · [`render`](#render) · [`status`](#status)
 - [Templates and variants](#templates-and-variants)
 - [Output formats](#output-formats)
 - [Server configuration](#server-configuration): flags, [rendering without an agent](#rendering-without-an-agent), data, fonts, ffmpeg
@@ -18,6 +18,7 @@ keyline-mcp exposes six tools. This page lists each tool's inputs and the exact 
 | [`layer_update`](#layer_update) | Changes, deletes or detaches layers, styles and components; changes tokens |
 | [`scene_describe`](#scene_describe) | Checks the design at every size, or lists every layer's box |
 | [`render`](#render) | Writes image, animation or video files per size, a still of a moment, or one variant per row of variables |
+| [`status`](#status) | Says which version of keyline is running, and whether it finds ffmpeg |
 
 ## Conventions
 
@@ -28,7 +29,7 @@ keyline-mcp exposes six tools. This page lists each tool's inputs and the exact 
 - **Unknown arguments are refused**, like unknown scene fields, so a misspelled one is never silently ignored.
 - **Replies are compact text, not JSON.** Their parts are described once, under [Replies](#replies).
 - **Errors are one line** that names what failed and how to fix it, and change nothing ([Errors](#errors)).
-- **Annotations tell the client what a tool does**: each has a `title`; only `scene_describe` is read-only, and only `layer_update` is destructive (a deleted layer can't be brought back).
+- **Annotations tell the client what a tool does**: each has a `title`; only `scene_describe` and `status` are read-only, and only `layer_update` is destructive (a deleted layer can't be brought back).
 
 ## Replies
 
@@ -291,6 +292,20 @@ A still or PDF of a moving scene says which moment it shows, before its size: `a
 
 A moving format gives its length, frame count and frame rate; GIF and APNG also say whether they loop (`loops`) or stop on their last frame (`plays once`), from the scene's `loop`; MP4 and WebM say `with sound` when they carry any, then when the [soundtrack](scene.md#soundtrack) drops under speech and to what share of its level (`music at 20% 2.5–4.5 6–8.5s`, the first 8 stretches), and any clip that plays none of its `speech` (`none of dana's speech is played`); `last shot held 0.4s` means the scene's `duration` outlasts its shots and the last one holds. An agent opening an animated file sees only its first frame, so these facts are how it checks one. With `maxKB`, `quality N` follows when the quality was lowered (a lowered frame rate shows in the facts), or `!too-big` when even the lowest setting doesn't fit. MP4 and WebM always say how they were encoded, with any encoder: `quality N` (1–100, default 90, lower when `maxKB` needed it), or `bitrate Nk` when a hardware encoder needed a lower one for `maxKB`. With `rows`, each line starts with `r<row>`. With `preview`, the reply also carries the preview as an image of what was rendered, each row no wider than 2000 px: the sizes side by side, a row per row of tokens (up to 6); or, for a moving format (APNG, GIF, MP4, WebM), a row per size of up to 6 moments through it (from the first row of tokens): each shot's middle, the last frame when the scene loops or a layer leaves (its seam), then the middle of each entrance and keyframe track (or where it's biggest when it grows: a `pop`'s overshoot, a pulse), earliest first, then even steps, none within a quarter second of another; named in a last line, with each shot's time for a scene of shots (`preview at 1 2.7 4.2 5.3 6.9 7.97s · shots 0–2 2–3.5 3.5–8`).
 
+## status
+
+No inputs.
+
+Reply: the version of keyline that's running, then the [ffmpeg](#ffmpeg) it uses and where that is. ffmpeg is run to check that it works; when it's missing or broken, the reply says how to install it:
+
+```text
+keyline 0.11.0, ffmpeg 7.1.1 (/opt/homebrew/bin/ffmpeg)
+```
+
+```text
+keyline 0.11.0, no working ffmpeg: video needs ffmpeg: install it (brew install ffmpeg) or pass --ffmpeg <path>; stills, apng and gif work without it
+```
+
 ## Templates and variants
 
 A template is a scene file ([its format](scene.md#template-files)) that `scene_create` loads by `url` or `path`, the same way `asset_add` loads an image. Its images are added as assets, `tokens` sets its variables, and any other `scene_create` input (`sizes`, `background` …) replaces the template's. The design has no tie to the template, which stays wherever it came from; one loaded by `url` is kept like [any file added by URL](#data-directory). A token named in `tokens` that the template doesn't have is an error that lists the ones it has.
@@ -398,7 +413,7 @@ Inter is bundled. A `fontFamily` that isn't installed is fetched from [Google Fo
 
 ### ffmpeg
 
-Video clips, sounds, and MP4 and WebM output need [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`, `apt install ffmpeg`, `winget install ffmpeg`), run as a separate program. It's looked up on every call that needs it (`--ffmpeg`, else the PATH), so it can be installed without a restart. Without it, those calls are refused with how to install it, `scene_create` says `video off` and the same up front, and everything else works, APNG and GIF included.
+Video clips, sounds, and MP4 and WebM output need [ffmpeg](https://ffmpeg.org) (`brew install ffmpeg`, `apt install ffmpeg`, `winget install ffmpeg`), run as a separate program. It's looked up on every call that needs it (`--ffmpeg`, else the PATH), so it can be installed without a restart; [`status`](#status) says which one is found. Without it, those calls are refused with how to install it, `scene_create` says `video off` and the same up front, and everything else works, APNG and GIF included.
 
 ## Security
 

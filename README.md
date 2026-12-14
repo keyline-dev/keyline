@@ -153,6 +153,7 @@ Every input and reply format is in [docs/tools.md](docs/tools.md).
 | `layer_update` | Changes (`set`), deletes or detaches layers, styles and components; changes tokens | `changed … v3`, then problems or `ok` |
 | `scene_describe` | Problems per size, or `ok`; `full` lists every layer's box | text |
 | `render` | PNG, JPEG, WebP, PDF, animated PNG, GIF, MP4 or WebM for all or some sizes, or a still at `time`; `rows` renders one variant per row of variables; `maxKB` caps file size; `preview` adds a contact sheet | paths and how text was drawn |
+| `status` | The version of keyline running, and the ffmpeg it finds | `keyline 0.11.0, ffmpeg 7.1.1 (…)` |
 
 A typical call:
 

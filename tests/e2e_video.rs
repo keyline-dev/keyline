@@ -514,6 +514,53 @@ async fn quality_and_max_kb_hold_for_video_on_every_encoder() {
 }
 
 #[tokio::test]
+async fn status_gives_the_version_and_the_ffmpeg_found() {
+    let keyline = concat!("keyline ", env!("CARGO_PKG_VERSION"), ", ");
+    let mcp = Mcp::start_args("status-none", &["--ffmpeg", "/no/such/ffmpeg"]).await;
+    let reply = mcp.ok("status", json!({})).await;
+    let how = keyline_mcp::video::INSTALL;
+    assert!(
+        reply.starts_with(&format!("{keyline}no working ffmpeg: ")) && reply.contains(how),
+        "{reply}"
+    );
+    mcp.stop().await;
+    if !have_ffmpeg() {
+        return;
+    }
+    let mcp = Mcp::start("status").await;
+    let reply = mcp.ok("status", json!({})).await;
+    let found = reply.strip_prefix(&format!("{keyline}ffmpeg ")).unwrap();
+    assert!(found.contains(" (") && found.ends_with(')'), "{reply}");
+    mcp.stop().await;
+}
+
+/// Installed, but it can't start: a library it needs is gone, say.
+#[cfg(unix)]
+#[tokio::test]
+async fn status_says_when_the_ffmpeg_found_is_broken() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = scratch("status-broken");
+    for name in ["ffmpeg", "ffprobe"] {
+        let file = dir.join(name);
+        std::fs::write(
+            &file,
+            "#!/bin/sh\necho 'Library not loaded: x265' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let ffmpeg = dir.join("ffmpeg");
+    let mcp = Mcp::start_args("status-broken-mcp", &["--ffmpeg", ffmpeg.to_str().unwrap()]).await;
+    let reply = mcp.ok("status", json!({})).await;
+    assert!(
+        reply.contains("no working ffmpeg: ")
+            && reply.contains("doesn't run (Library not loaded: x265); reinstall it ("),
+        "{reply}"
+    );
+    mcp.stop().await;
+}
+
+#[tokio::test]
 async fn without_ffmpeg_video_is_refused_and_apng_still_works() {
     let mcp = Mcp::start_args("no-ffmpeg", &["--ffmpeg", "/no/such/ffmpeg"]).await;
     let created = mcp

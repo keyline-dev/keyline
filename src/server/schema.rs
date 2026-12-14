@@ -131,8 +131,9 @@ fn compact(v: &mut Value, keep_docs: bool) {
 }
 
 /// Rewrites what OpenAPI readers (Gemini) refuse: a nullable `type` list
-/// becomes its one other type, `items: true` any object, and a `null`
-/// default (the same as leaving the argument out) goes.
+/// becomes its one other type and `items: true` any object. A default of
+/// nothing (`null`, `false`, `[]`, `{}`) is the same as leaving the argument
+/// out, so it goes.
 fn portable(o: &mut serde_json::Map<String, Value>) {
     if let Some(Value::Array(types)) = o.get_mut("type") {
         types.retain(|t| t != "null");
@@ -144,7 +145,13 @@ fn portable(o: &mut serde_json::Map<String, Value>) {
     if o.get("items") == Some(&Value::Bool(true)) {
         o.insert("items".into(), serde_json::json!({"type": "object"}));
     }
-    if o.get("default") == Some(&Value::Null) {
+    let empty = |v: &Value| match v {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+        _ => false,
+    };
+    if o.get("default").is_some_and(empty) {
         o.remove("default");
     }
 }
@@ -180,7 +187,10 @@ mod tests {
                 "sizes": {"description": "Target sizes.", "type": "array", "items": {"$ref": "#/$defs/Size"}},
                 "width": {"type": "number", "format": "float"},
                 "url": {"type": ["string", "null"], "default": null},
-                "layers": {"type": "array", "items": true}
+                "layers": {"type": "array", "items": true, "default": []},
+                "full": {"type": "boolean", "default": false},
+                "tokens": {"type": "object", "default": {}},
+                "fps": {"type": "number", "default": 30}
             },
             "$defs": {"Size": {"description": "One output size.", "type": "object",
                 "properties": {"id": {"description": "Name used in replies.", "type": "string"}}}}
@@ -194,7 +204,10 @@ mod tests {
                     "sizes": {"description": "Target sizes.", "type": "array", "items": {"$ref": "#/$defs/Size"}},
                     "width": {"type": "number"},
                     "url": {"type": "string"},
-                    "layers": {"type": "array", "items": {"type": "object"}}
+                    "layers": {"type": "array", "items": {"type": "object"}},
+                    "full": {"type": "boolean"},
+                    "tokens": {"type": "object"},
+                    "fps": {"type": "number", "default": 30}
                 },
                 "$defs": {"Size": {"type": "object", "properties": {"id": {"type": "string"}}}}
             })

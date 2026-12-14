@@ -79,6 +79,30 @@ pub fn ffprobe() -> Result<PathBuf, String> {
     on_path("ffprobe")
 }
 
+/// The ffmpeg in use, run to be sure it works: `7.1.1 (~/bin/ffmpeg)`.
+///
+/// # Errors
+/// How to get one, when ffmpeg or ffprobe is missing or ffmpeg doesn't run.
+pub fn found() -> Result<String, String> {
+    let program = ffmpeg()?;
+    ffprobe()?;
+    let path = crate::local::tilde(&program);
+    let broken = |why: &str| format!("{path} doesn't run ({why}); reinstall it ({INSTALL})");
+    let out = Command::new(&program)
+        .arg("-version")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| broken(&e.to_string()))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(broken(why.lines().next().unwrap_or("no message")));
+    }
+    // "ffmpeg version 7.1.1 Copyright …"
+    let text = String::from_utf8_lossy(&out.stdout);
+    let version = text.split_whitespace().nth(2).unwrap_or("unknown version");
+    Ok(format!("{version} ({path})"))
+}
+
 fn on_path(name: &str) -> Result<PathBuf, String> {
     let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::var_os("PATH")

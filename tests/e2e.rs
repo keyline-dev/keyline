@@ -232,7 +232,7 @@ async fn tool_surface_stays_small() {
     assert_eq!(mcp.server_name(), "keyline-mcp");
     let tools = mcp.tools().await;
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
-    assert_eq!(names.len(), 6, "{names:?}");
+    assert_eq!(names.len(), 7, "{names:?}");
     // Annotations steer the client (its approval prompts), not the model, so
     // the budget counts the rest; Anthropic's directory needs all three.
     let mut seen = tools.clone();
@@ -241,7 +241,8 @@ async fn tool_surface_stays_small() {
         assert!(a.title.is_some(), "{}: no title", t.name);
         let read_only = a.read_only_hint.unwrap();
         let destructive = a.destructive_hint.unwrap();
-        assert_eq!(read_only, t.name == "scene_describe", "{}", t.name);
+        let reads = matches!(t.name.as_ref(), "scene_describe" | "status");
+        assert_eq!(read_only, reads, "{}", t.name);
         assert_eq!(destructive, t.name == "layer_update", "{}", t.name);
     }
     let size = serde_json::to_string(&seen).unwrap().len();

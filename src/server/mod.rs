@@ -1,4 +1,4 @@
-//! The MCP surface: six batched, verb-shaped tools with terse descriptions
+//! The MCP surface: seven batched, verb-shaped tools with terse descriptions
 //! and plain-text results, to keep the agent's token spend low.
 
 mod args;
@@ -52,7 +52,7 @@ const PREVIEW_MOMENTS: usize = 6;
 /// Rows of tokens a preview of stills shows, one row of sizes each.
 const PREVIEW_ROWS: usize = 6;
 
-/// The MCP server: the six tools over a scene store.
+/// The MCP server: the seven tools over a scene store.
 #[derive(Clone)]
 pub struct Server {
     store: Arc<Store>,
@@ -257,6 +257,25 @@ drawn; maxKB lowers quality to fit; rows renders a variant per row of tokens. pr
             Ok((content, _)) => CallToolResult::success(content),
             Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
         }
+    }
+
+    #[tool(
+        description = "keyline's version, and whether ffmpeg (for video and sound) is found.",
+        annotations(
+            title = "Version and ffmpeg",
+            read_only_hint = true,
+            destructive_hint = false
+        )
+    )]
+    async fn status(&self) -> CallToolResult {
+        let ffmpeg = match crate::video::found() {
+            Ok(found) => format!("ffmpeg {found}"),
+            Err(why) => format!("no working ffmpeg: {why}"),
+        };
+        reply(Ok(format!(
+            "keyline {}, {ffmpeg}",
+            env!("CARGO_PKG_VERSION")
+        )))
     }
 }
 
