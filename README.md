@@ -60,7 +60,7 @@ flowchart LR
 
 There's no GUI, and no plan for one. Every design decision is judged by one question: *how many tokens does the agent spend to get a correct image?* We measure that with a real model (Claude, through Claude Code) building a real multi-section ad.
 
-- **Few, batched tools:** six tools, not one per property; one call can build a whole ad.
+- **Few, batched tools:** seven tools, not one per property; one call can build a whole ad.
 - **Short replies:** edits return the changed ids, a version, and `ok` or the problems, never the scene.
 - **Defaults left out:** a typical layer is 4–6 fields.
 - **Standard names:** CSS names and values wherever CSS has the concept (flexbox and grid fields on frames, `fontWeight`, `borderRadius`, `rgba()` colors), so the model writes a scene right the first time. The layout itself is keyline's own, documented, not browser-exact.
@@ -136,7 +136,7 @@ Claude Code without the plugin (and on Windows): `claude mcp add --scope user ke
 Ask your agent for a design: *"Make a vote-by-mail flyer with this photo, in 1080×1350, 1200×1000 and a 300×600 skyscraper."*
 
 - **Your files:** each design gets a folder, `~/keyline/<name>/`, holding its scene and `renders/`; the agent adds images, video and templates in it by path (cheaper than sending their bytes) and picks up a design by name in a later session. The Claude Code plugin uses the project folder instead. Elsewhere, `--folder ~/work ~/brand` replaces `~/keyline`: designs go in the first folder, and files are read in all of them. Flags go after the command (`claude mcp add keyline -- keyline-mcp --folder ~/work`), or in `args` in a JSON config. In Docker, designs are in the `/data` volume; mount other folders and pass them.
-- **Video** needs [ffmpeg](https://ffmpeg.org) on the PATH; everything else, animated PNG and GIF included, works without it.
+- **Video** needs [ffmpeg](https://ffmpeg.org) on the PATH (or `--ffmpeg <path>`); everything else, animated PNG and GIF included, works without it. The `status` tool says which ffmpeg keyline found.
 - **Options:** every setting is a flag (`--folder`, `--no-motion`, `--data`, `--fonts`, `--renderer`, `--ffmpeg`, `--encoder`); see `keyline-mcp --help` and [docs/tools.md](docs/tools.md#server-configuration).
 - **Without an agent:** `keyline-mcp render scene.json --out renders/` renders every size and exits 1 on a `!` defect; in GitHub Actions, `uses: keyline-dev/keyline@v0` does it for a repo's scenes ([details](docs/tools.md#rendering-without-an-agent)).
 - **GPU on a Linux server** needs Vulkan drivers (NVIDIA's, or Mesa); without a GPU, keyline renders on the CPU.
@@ -147,7 +147,7 @@ Every input and reply format is in [docs/tools.md](docs/tools.md).
 
 | Tool | Does | Replies |
 |---|---|---|
-| `scene_create` | New scene: master size, target sizes, background; or from a template file by URL or path, with its variables set | `s5b0a42a5e v0` |
+| `scene_create` | New scene: master size, target sizes, background; or from a template file by URL or path, with its variables set | `s5b0a42a5e v0 in ~/keyline/s5b0a42a5e` |
 | `asset_add` | Adds an image or video clip from a URL, a local path or base64 | `photo 1600×900 v1` |
 | `layer_add` | Adds layers, optionally into a `parent` frame, and shared `styles`, `tokens` and `components` | `added headline,cta v2 ok` and facts |
 | `layer_update` | Changes (`set`), deletes or detaches layers, styles and components; changes tokens | `changed … v3`, then problems or `ok` |
@@ -242,7 +242,7 @@ KEYLINE_MCP_BENCH=<label> cargo test --test recreate_e2e -- --ignored --nocaptur
 - **Layout tests** check every layer's position and size after layout, without rendering.
 - **End-to-end tests** run the real server over stdio, build designs in several sizes, and compare the PNGs with reference images. The images are kept per OS, since glyph rasterization differs by platform, and compared with a small tolerance, since glyph edges also differ slightly between OS versions.
 - **The LLM tests** run Claude Code headless, so they use a Claude subscription and need no API key. They check that no defects remain and report tool calls, tokens and API-equivalent cost. With `KEYLINE_MCP_BENCH` they keep each run for comparison: the reference ad in [keyline-bench](https://github.com/keyline-dev/keyline-bench) (checked out beside this repo, or at `KEYLINE_BENCH`), and a design rebuilt from its image (kept in the gitignored `bench/recreate/local/`, since references are often real people's material), scored by how close it looks.
-- **Releases:** pushing a `v*` tag builds the Linux `.deb` and tarball (amd64 and arm64) and attaches them to a GitHub release.
+- **Releases:** pushing a `vX.Y.Z` tag builds the Linux `.deb` and tarballs (amd64 and arm64), macOS (arm64) and Windows (x64) builds and the Claude Desktop `.mcpb`, attaches them to a GitHub release, and publishes the Docker image, the Homebrew formula and the MCP registry entry.
 
 Contributions follow [CLAUDE.md](CLAUDE.md): Rust only, `cargo fmt` and `clippy -D warnings` must pass, changes are reviewed against the [rust-skills](https://github.com/leonardomso/rust-skills) rules, new dependencies need approval and must be permissively licensed, and every feature comes with unit and end-to-end tests.
 
