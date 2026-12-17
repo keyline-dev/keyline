@@ -327,10 +327,13 @@ fn encode_once(
                 "+faststart",
             ]);
             match rate {
-                // Quality 90 is crf 20; 1 is 51, the worst.
+                // Quality 90 is crf 20; 1 is 51, the worst. A lookahead of
+                // 10 frames, not medium's 40, takes ~200 MiB off ffmpeg's
+                // peak at 1080×1920 for under 1% in size.
                 Rate::Quality(q) if enc == "libx264" => {
                     let crf = (51.0 - 0.345 * q as f32).round().clamp(0.0, 51.0);
                     cmd.args(["-preset", "medium", "-crf", &crf.to_string()]);
+                    cmd.args(["-x264-params", "rc-lookahead=10"]);
                 }
                 // Hardware encoders take a bitrate: ~0.12 bits a pixel at 90.
                 Rate::Quality(q) => {
