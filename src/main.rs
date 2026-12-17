@@ -31,10 +31,11 @@ async fn main() -> anyhow::Result<()> {
         || o.quality.is_some()
         || o.max_kb.is_some()
         || o.preview
+        || o.pages
         || o.check;
     if render.is_none() && render_only {
         anyhow::bail!(
-            "--out, --size, --rows, --format, --time, --quality, --max-kb, --preview and --check go with render; see keyline-mcp --help"
+            "--out, --size, --rows, --format, --time, --quality, --max-kb, --pages, --preview and --check go with render; see keyline-mcp --help"
         );
     }
     // A scene's images are beside it: rendering one may read its folder.
@@ -87,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
                 time: o.time,
                 quality: o.quality,
                 max_kb: o.max_kb,
+                pages: o.pages,
                 preview: o.preview,
                 check: o.check,
             })

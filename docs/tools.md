@@ -369,6 +369,7 @@ keyline-mcp render campaign.json --out renders/ --size wide --rows rows.json --f
 | `--time <s>` | none | A still of that moment of an animated scene, as the tool's `time`; the file is named `<size>-v<n>.at<s>s.<ext>` |
 | `--quality <1-100>` | the format's | As the tool's `quality` |
 | `--max-kb <n>` | none | As the tool's `maxKB` (`--maxKB` works too) |
+| `--pages` | off | With `--format pdf`: one file, `pages-v<n>.pdf`, with a page per size drawn, in the scene's order (or `--size`'s), its fonts embedded once; `--rows` writes one per row and `--max-kb` caps the whole file |
 | `--preview` | off | Also writes `<scene>-preview.png`, as the tool's `preview`: every size, or with an animated `--format`, key moments of each size |
 | `--check` | off | Prints the problem, fact and hint lines and exits 1 on a `!` defect, without drawing or encoding anything: a check costs a layout, not a render (a video's encode included) |
 

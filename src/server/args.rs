@@ -117,4 +117,7 @@ pub struct RenderArgs {
     pub(super) quality: Option<u32>,
     #[serde(rename = "maxKB")]
     pub(super) max_kb: Option<u32>,
+    /// `render --pages`, the command line's alone: one PDF, a page per size.
+    #[serde(skip)]
+    pub(super) pages: bool,
 }

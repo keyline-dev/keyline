@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use super::Server;
+use super::{RenderArgs, Server};
+use crate::render::Format;
 
 /// What `render` should draw, from its flags.
 #[derive(Debug, Default)]
@@ -27,6 +28,8 @@ pub struct RenderFile {
     pub quality: Option<u32>,
     /// A file size cap, KB.
     pub max_kb: Option<u32>,
+    /// One PDF with a page per size, not a file per size.
+    pub pages: bool,
     /// Also write the preview sheet, `<scene>-preview.png`.
     pub preview: bool,
     /// Print the checks only: lay out, draw and encode nothing.
@@ -101,7 +104,14 @@ impl Server {
                 text,
             });
         }
-        let (blocks, files) = self.render_impl(from(args.clone())?).await?;
+        let mut args: RenderArgs = from(args)?;
+        if r.pages {
+            if args.format != Format::Pdf {
+                return Err("--pages goes with --format pdf".into());
+            }
+            args.pages = true;
+        }
+        let (blocks, files) = self.render_impl(args).await?;
         let out = r.out.clone().unwrap_or_else(|| PathBuf::from("."));
         std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         // Each file copied into `out`, and the reply naming the copy.

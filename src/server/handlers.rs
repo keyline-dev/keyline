@@ -2,7 +2,7 @@
 //! adding assets, rendering, fetching fonts and locked edits.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use base64::Engine;
@@ -267,6 +267,39 @@ impl Server {
         for (tag, scene) in variants {
             let scene = Arc::new(scene);
             drawn.push(Arc::clone(&scene));
+            if a.pages {
+                let assets = self.store.assets_dir();
+                let (sizes, time) = (sizes.clone(), a.time);
+                let (quality, max_kb) = (a.quality.unwrap_or(90), a.max_kb);
+                let (bytes, note) = tokio::task::spawn_blocking(move || {
+                    if crate::video::frame::has_video(&scene) {
+                        anyhow::bail!("pdf can't hold video; render png, jpeg or webp");
+                    }
+                    let scenes: Vec<Arc<Scene>> = sizes
+                        .iter()
+                        .map(|size| match time {
+                            Some(t) => Arc::new(crate::anim::at_time(&scene, t, size)),
+                            None => Arc::clone(&scene),
+                        })
+                        .collect();
+                    let pages: Vec<(&Scene, &Size)> =
+                        scenes.iter().map(|s| &**s).zip(&sizes).collect();
+                    let (bytes, note) = pdf_within(&pages, &assets, quality, max_kb)?;
+                    let facts = format!(" ({} pages, {} KB)", pages.len(), bytes.len() / 1024);
+                    Ok((bytes, facts + &note))
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(err)?;
+                let path = self
+                    .store
+                    .render_path(&a.scene_id, raw.version, "pages", &format!("{tag}pdf"))
+                    .map_err(err)?;
+                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                let _ = writeln!(text, "{tag}pages {}{note}", path.display());
+                files.push(path);
+                continue;
+            }
             // Each size renders on the blocking pool, as many at once as
             // there are cores.
             let jobs: Vec<_> = sizes
@@ -323,30 +356,10 @@ impl Server {
                             Format::Png if max_kb.is_none() => {
                                 render_png_on(&scene, &size, &assets, backend)?
                             }
-                            // maxKB: the photos' quality lowered a step at a
-                            // time, as for JPEG, until the file fits.
                             Format::Pdf => {
-                                let steps = std::iter::once(quality)
-                                    .chain([75, 60, 45, 30].into_iter().filter(|q| *q < quality));
-                                let mut best: Option<(Vec<u8>, u32)> = None;
-                                for q in steps {
-                                    let bytes = render_pdf(&scene, &size, &assets, q)?;
-                                    let fits =
-                                        max_kb.is_none_or(|kb| bytes.len() <= kb as usize * 1024);
-                                    if best.as_ref().is_none_or(|(b, _)| bytes.len() < b.len()) {
-                                        best = Some((bytes, q));
-                                    }
-                                    if fits {
-                                        break;
-                                    }
-                                }
-                                let (bytes, q) = best.ok_or_else(|| anyhow::anyhow!("no pdf"))?;
-                                if q != quality {
-                                    note = format!(" quality {q}");
-                                }
-                                if max_kb.is_some_and(|kb| bytes.len() > kb as usize * 1024) {
-                                    note.push_str(" !too-big");
-                                }
+                                let (bytes, n) =
+                                    pdf_within(&[(&scene, &size)], &assets, quality, max_kb)?;
+                                note = n;
                                 bytes
                             }
                             Format::Mp4 | Format::Webm => {
@@ -684,6 +697,38 @@ fn blank(a: SceneCreateArgs) -> Result<Scene, String> {
     };
     scene.validate()?;
     Ok(scene)
+}
+
+/// One PDF of `pages`, and the reply's note on it. With `max_kb`, the
+/// photos' quality is lowered a step at a time, as for JPEG, until the file
+/// fits.
+fn pdf_within(
+    pages: &[(&Scene, &Size)],
+    assets: &Path,
+    quality: u32,
+    max_kb: Option<u32>,
+) -> anyhow::Result<(Vec<u8>, String)> {
+    let fits = |b: &[u8]| max_kb.is_none_or(|kb| b.len() <= kb as usize * 1024);
+    let mut best = (render_pdf(pages, assets, quality)?, quality);
+    for q in [75, 60, 45, 30].into_iter().filter(|q| *q < quality) {
+        if fits(&best.0) {
+            break;
+        }
+        let bytes = render_pdf(pages, assets, q)?;
+        if bytes.len() < best.0.len() {
+            best = (bytes, q);
+        }
+    }
+    let (bytes, q) = best;
+    let mut note = if q == quality {
+        String::new()
+    } else {
+        format!(" quality {q}")
+    };
+    if !fits(&bytes) {
+        note.push_str(" !too-big");
+    }
+    Ok((bytes, note))
 }
 
 /// What a still of a moving scene shows: `at rest` (or `at 2.5s`), and

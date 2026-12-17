@@ -1081,3 +1081,58 @@ async fn a_named_design_keeps_its_scene_and_renders_in_its_folder() {
     assert_eq!(e, "no scene sael; designs: sale");
     mcp.stop().await;
 }
+
+#[test]
+fn render_pages_writes_one_pdf_with_a_page_per_size() {
+    let dir = std::env::temp_dir().join(format!("keyline-mcp-e2e-pages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy("tests/golden/macos/arabic.png", dir.join("sign.png")).unwrap();
+    let scene = dir.join("form.json");
+    let page = |id: &str| json!({"id": id, "width": 816, "height": 1056});
+    std::fs::write(
+        &scene,
+        json!({"width": 816, "height": 1056, "sizes": [page("p1"), page("p2"), page("p3")],
+            "assets": {"sign": "sign.png"},
+            "layers": [
+                {"id": "t", "type": "text", "text": "Consent form", "place": "center", "fontSize": 40},
+                {"id": "s", "type": "image", "asset": "sign", "width": 200, "height": 80,
+                    "media": {"p1": {"hidden": true}, "p2": {"hidden": true}}}]})
+        .to_string(),
+    )
+    .unwrap();
+    let out = dir.join("out");
+    let run = |extra: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_keyline-mcp"))
+            .arg("render")
+            .arg(&scene)
+            .arg("--data")
+            .arg(dir.join("data"))
+            .arg("--out")
+            .arg(&out)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let o = run(&["--format", "pdf", "--pages"]);
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(o.status.success(), "{o:?}");
+    assert!(text.contains("pages-v0.pdf (3 pages, "), "{text}");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+    let read =
+        |name: &str| String::from_utf8_lossy(&std::fs::read(out.join(name)).unwrap()).into_owned();
+    let pdf = read("pages-v0.pdf");
+    assert!(pdf.contains("/Count 3"), "three pages");
+    assert_eq!(pdf.matches("/Subtype /Image").count(), 1, "the signature");
+    // Three pages of the same text embed the fonts one page does.
+    let o = run(&["--format", "pdf", "--size", "p1"]);
+    assert!(o.status.success(), "{o:?}");
+    let fonts = pdf.matches("/FontDescriptor").count();
+    assert!(fonts > 0);
+    assert_eq!(read("p1-v0.pdf").matches("/FontDescriptor").count(), fonts);
+    let o = run(&["--pages"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("--format pdf"),
+        "{o:?}"
+    );
+}

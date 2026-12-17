@@ -228,36 +228,40 @@ pub fn encode(image: &Image, format: Format, quality: u32, max_kb: Option<u32>) 
     })
 }
 
-/// Renders `size` as a one-page vector PDF: 1 px = 1 pt, except a print
-/// preset, whose page is its paper size (`a4-portrait` is A4). Blurs and
-/// shaders Skia can't express in PDF are rasterized inside it. Photos are
-/// embedded at most at 300 dpi of their drawn size, opaque ones as JPEG at
-/// `quality` (1–100).
+/// Renders `pages` as one vector PDF, a page each, in order: 1 px = 1 pt,
+/// except a print preset, whose page is its paper size (`a4-portrait` is
+/// A4). A font is embedded once for the whole file. Blurs and shaders Skia
+/// can't express in PDF are rasterized inside it. Photos are embedded at
+/// most at 300 dpi of their drawn size, opaque ones as JPEG at `quality`
+/// (1–100).
 ///
 /// # Errors
 /// Missing assets.
-pub fn render_pdf(scene: &Scene, size: &Size, assets_dir: &Path, quality: u32) -> Result<Vec<u8>> {
+pub fn render_pdf(pages: &[(&Scene, &Size)], assets_dir: &Path, quality: u32) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    let pt = crate::scene::pdf_points_per_px(&size.id);
     // Opaque photos go in as JPEG at `quality`, not lossless.
     let meta = skia_safe::pdf::Metadata {
         encoding_quality: Some(i32::try_from(quality.clamp(1, 100)).unwrap_or(90)),
         ..Default::default()
     };
-    let mut page = skia_safe::pdf::new_document(&mut out, Some(&meta))
-        .begin_page((size.width * pt, size.height * pt), None);
-    page.canvas().scale((pt, pt));
-    draw_scene(
-        page.canvas(),
-        scene,
-        size,
-        1.0,
-        assets_dir,
-        false,
-        std::collections::HashMap::new(),
-        true,
-    )?;
-    page.end_page().close();
+    let mut doc = skia_safe::pdf::new_document(&mut out, Some(&meta));
+    for &(scene, size) in pages {
+        let pt = crate::scene::pdf_points_per_px(&size.id);
+        let mut page = doc.begin_page((size.width * pt, size.height * pt), None);
+        page.canvas().scale((pt, pt));
+        draw_scene(
+            page.canvas(),
+            scene,
+            size,
+            1.0,
+            assets_dir,
+            false,
+            std::collections::HashMap::new(),
+            true,
+        )?;
+        doc = page.end_page();
+    }
+    doc.close();
     Ok(out)
 }
 
@@ -294,7 +298,11 @@ mod tests {
             "assets": {"photo": {"sha256": "noise", "width": 2400, "height": 1600}},
             "layers": [{"id": "p", "type": "image", "asset": "photo", "width": 300, "height": 200}]}))
         .unwrap();
-        let at = |q| render_pdf(&scene, &scene.sizes[0], &dir, q).unwrap().len();
+        let at = |q| {
+            render_pdf(&[(&scene, &scene.sizes[0])], &dir, q)
+                .unwrap()
+                .len()
+        };
         let (q90, q30) = (at(90), at(30));
         // Full size and lossless, the noise alone was several MB.
         assert!(q90 < 1_500_000, "{q90} bytes at 90");
@@ -312,7 +320,7 @@ mod tests {
                 "width": size.width, "height": size.height, "sizes": [size],
                 "layers": [{"id": "r", "type": "rect", "width": 100, "height": 100, "fill": "#D0202E"}]}))
             .unwrap();
-            let pdf = render_pdf(&scene, &scene.sizes[0], &std::env::temp_dir(), 90).unwrap();
+            let pdf = render_pdf(&[(&scene, &scene.sizes[0])], &std::env::temp_dir(), 90).unwrap();
             let text = String::from_utf8_lossy(&pdf).into_owned();
             let at = text.find("/MediaBox [").unwrap() + "/MediaBox [".len();
             let end = at + text[at..].find(']').unwrap();

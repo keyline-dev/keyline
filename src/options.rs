@@ -43,6 +43,7 @@ render:
                           file is named <size>-v<n>.at<s>s.<ext>)
   --quality <1-100>       JPEG, WebP and video quality
   --max-kb <n>            Lower a lossy file's quality until it fits
+  --pages                 With --format pdf: one file, a page per size
   --preview               Also write <scene>-preview.png: every size, or with
                           an animated --format, key moments of each size
   --check                 Print the problems and facts only: lay out every
@@ -91,6 +92,8 @@ pub struct Options {
     pub quality: Option<u32>,
     /// `--max-kb` (or `--maxKB`): `render`'s file size cap, KB.
     pub max_kb: Option<u32>,
+    /// `--pages`: `render` writes one PDF, a page per size.
+    pub pages: bool,
     /// `--preview`: `render` also writes its preview sheet.
     pub preview: bool,
     /// `--check`: `render` prints its checks without drawing anything.
@@ -142,6 +145,7 @@ impl Options {
                 "-h" | "--help" => o.help = true,
                 "--preview" => o.preview = true,
                 "--check" => o.check = true,
+                "--pages" => o.pages = true,
                 // A value too, for clients that can only fill one in.
                 "--no-motion" => {
                     o.no_motion = match inline.as_deref() {
@@ -256,6 +260,7 @@ mod tests {
         );
         assert_eq!(parse(&["--max-kb=9"]).unwrap().max_kb, Some(9));
         assert!(parse(&["render", "ad.json", "--preview"]).unwrap().preview);
+        assert!(parse(&["render", "ad.json", "--pages"]).unwrap().pages);
         assert!(parse(&["render", "ad.json", "--check"]).unwrap().check);
     }
 
