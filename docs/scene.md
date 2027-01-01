@@ -575,6 +575,19 @@ The checks follow `corners`. They read a bent layer as if it were flat. In a PDF
 | `mode` | `alpha`, `luminance` | `alpha` | What of the mask counts: its opacity or its brightness |
 | `invert` | boolean | false | Reverses the mask |
 
+**An object another tool picked out.** keyline doesn't find objects or remove backgrounds; the tool that does makes an image, added with `asset_add` like any other. A transparent PNG is placed as it is, and its `shadow` follows its shape. A grayscale mask the size of the photo changes one object: put the photo down, then the mask as a layer, then the photo again with a `filter`, all three with the same box, `fit`, `crop`, `focus` and `subject`, so they stay lined up at every size:
+
+```json
+[
+  {"type": "image", "asset": "photo", "width": "fill", "height": "fill", "focus": [0.3, 0.6]},
+  {"id": "mug-mask", "type": "image", "asset": "mug-mask", "width": "fill", "height": "fill", "focus": [0.3, 0.6]},
+  {"type": "image", "asset": "photo", "width": "fill", "height": "fill", "focus": [0.3, 0.6],
+    "filter": {"hueRotate": 180}, "mask": {"layer": "mug-mask", "mode": "luminance"}}
+]
+```
+
+An `{"image": …}` mask always covers the layer's box from its center, so it lines up only with a photo placed that way.
+
 ### Edges
 
 | Field | Type | Default | Meaning |
