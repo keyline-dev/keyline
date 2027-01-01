@@ -17,7 +17,7 @@ inputs:
     default: ""
   version:
     description: The keyline release to use
-    default: "0.11.1"
+    default: "0.12.0"
 
 runs:
   using: composite
