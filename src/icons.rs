@@ -50,7 +50,7 @@ pub fn aspect(s: IconSet, name: &str) -> Option<f32> {
     let (vb, _) = set(s).icons.get(name)?;
     let mut n = vb.split(' ').skip(2).filter_map(|v| v.parse::<f32>().ok());
     let (w, h) = (n.next()?, n.next()?);
-    (h > 0.0).then(|| w / h)
+    (h > 0.0).then_some(w / h)
 }
 
 /// A standalone SVG of the icon in `color`; `stroke_width` overrides a
