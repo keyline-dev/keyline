@@ -107,6 +107,21 @@ fn auto_stretches_a_flat_photo_and_leaves_a_full_one() {
     assert_eq!((dark, light), ((0, 0, 0), WHITE));
 }
 
+#[test]
+fn auto_reads_only_what_the_key_keeps() {
+    // The subject comes out as it would from a photo with no backdrop.
+    let screen = (60, 160, 70);
+    for subject in [GRAY, (200, 150, 125), (70, 60, 60)] {
+        let (backdrop, keyed) = halves(screen, subject, &json!({"key": "#3CA046", "auto": true}));
+        let (alone, _) = halves(subject, subject, &json!({"auto": true}));
+        assert_eq!(backdrop, WHITE);
+        assert!(
+            near(keyed, alone, 1),
+            "{subject:?}: {keyed:?}, not {alone:?}"
+        );
+    }
+}
+
 /// A `side` px square photo of 1 px black and white stripes.
 fn stripes(side: i32) -> Vec<u8> {
     let mut surface = skia_safe::surfaces::raster_n32_premul((side, side)).unwrap();

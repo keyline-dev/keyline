@@ -63,7 +63,7 @@ impl Ctx<'_> {
             None => None,
         };
         let auto = if a.auto {
-            Levels::of(&self.asset_image(asset)?)
+            Levels::of(&self.asset_image(asset)?, out.as_ref())
         } else {
             None
         };
@@ -330,6 +330,15 @@ fn curve(points: &[[f32; 2]], slopes: &[f32], x: f32) -> f32 {
         + h * slopes[i + 1] * (t3 - t2)
 }
 
+/// `img` with `filter` applied.
+fn filtered(img: &Image, filter: &ColorFilter) -> Option<Image> {
+    let mut surface = surfaces::raster_n32_premul(img.dimensions())?;
+    let mut paint = Paint::default();
+    paint.set_color_filter(filter.clone());
+    surface.canvas().draw_image(img, (0, 0), Some(&paint));
+    Some(surface.image_snapshot())
+}
+
 /// What `auto` corrects, read from the photo: where its black and white
 /// are, how bright its middle is and its color cast. Each is held back, so
 /// a night scene stays dark and a sunset warm.
@@ -341,11 +350,15 @@ struct Levels {
 }
 
 impl Levels {
-    /// The levels of `img`, or `None` when it shows next to nothing.
+    /// The levels of what `key` keeps of `img` (all of it without one), or
+    /// `None` when that is next to nothing.
     // ponytail: read again at each draw, from a 128 px copy; keep it by
     // asset if animations with `auto` photos get slow.
-    fn of(img: &Image) -> Option<Levels> {
-        let small = image::at_most(img, 128.0);
+    fn of(img: &Image, key: Option<&ColorFilter>) -> Option<Levels> {
+        let mut small = image::at_most(img, 128.0);
+        if let Some(key) = key {
+            small = filtered(&small, key)?;
+        }
         let pixels = super::animated::rgba(&small).ok()?;
         let mut histogram = [0_u32; 256];
         let (mut sums, mut count) = ([0.0_f64; 3], 0_u32);

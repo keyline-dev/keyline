@@ -500,7 +500,7 @@ And what photo editors add to them:
 | `colors` | `{reds, yellows, greens, cyans, blues, magentas}` | none | Each `{hueRotate, saturate, brightness}`, for that range of colors only: `{"blues": {"saturate": 0}}`. Grays don't change. A color between two ranges belongs to the one given, or is shared when both are |
 | `lut` | asset id | none | A color look from a `.cube` file (3D, up to 64 steps), added with `asset_add` |
 | `key` | Color, or `{color, tolerance, softness}` | none | Chroma key: makes a colored backdrop (a green screen) transparent and takes its cast off the subject's edges. Give the backdrop's color as it is in the photo. `tolerance` (0–1, 0.7) also takes shadows and folds as it rises; `softness` (0–1, 0.2) is the edge. Gray, white and black can't be keyed |
-| `auto` | boolean | false | Sets levels, gamma and white balance from the photo itself. Not for video, where each frame would differ |
+| `auto` | boolean | false | Sets levels, gamma and white balance from the photo itself; with `key`, from what the key keeps. Not for video, where each frame would differ |
 
 They apply in this order, whatever order they're written in: `sharpen`, `key`, `auto`, `whiteBalance`, `shadows` and `highlights`, `curve`, `colors`, `lut`, `halftone`, then the CSS functions, `duotone` and `tint`.
 

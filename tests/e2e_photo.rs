@@ -168,6 +168,37 @@ async fn bad_adjustments_and_warps_get_one_line_errors() {
 }
 
 #[tokio::test]
+async fn auto_on_a_keyed_photo_ignores_the_green_screen() {
+    let mcp = Mcp::start("photo-key-auto").await;
+    let id = scene(&mcp, json!({"sizes": ["200x200"]})).await;
+    // A gray square on a green screen.
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'>\
+        <rect width='200' height='200' fill='#3CA046'/>\
+        <rect x='60' y='60' width='80' height='80' fill='#808080'/></svg>";
+    mcp.ok(
+        "asset_add",
+        json!({"sceneId": id, "id": "actor", "base64": b64(svg.as_bytes())}),
+    )
+    .await;
+    mcp.ok(
+        "layer_add",
+        json!({"sceneId": id, "layers": [{"type": "image", "asset": "actor", "width": 200, "height": 200,
+            "filter": {"key": "#3CA046", "auto": true}}]}),
+    )
+    .await;
+    let rendered = mcp.ok("render", json!({"sceneId": id})).await;
+    let (_, path) = common::files(&rendered).next().unwrap();
+    let ((w, _), px) = rgba(&std::fs::read(path).unwrap());
+    let i = (100 * usize::try_from(w).unwrap() + 100) * 4;
+    let (r, g, b) = (px[i], px[i + 1], px[i + 2]);
+    assert!(
+        r.abs_diff(g) < 4 && b.abs_diff(g) < 4,
+        "gray stays gray: {r} {g} {b}"
+    );
+    mcp.stop().await;
+}
+
+#[tokio::test]
 async fn a_green_screen_clip_shows_what_is_behind_it() {
     if std::process::Command::new("ffmpeg")
         .arg("-version")
