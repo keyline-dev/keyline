@@ -1,10 +1,10 @@
 //! Layer outlines as Skia shapes: rects (per-corner or capsule radii),
 //! ellipses and arcs, polygons and stars, and SVG paths fitted to the box.
 
-use skia_safe::{ClipOp, Path, PathBuilder, PathEffect, Point, RRect, rrect::Corner};
+use skia_safe::{ClipOp, Path, PathBuilder, PathEffect, PathOp, Point, RRect, rrect::Corner};
 
 use crate::layout::Placed;
-use crate::scene::{Arc, FillRule, FitPath, Kind};
+use crate::scene::{Arc, Combine, FillRule, FitPath, Kind};
 
 /// A layer's outline.
 pub(super) enum Shape {
@@ -91,6 +91,9 @@ pub(super) fn shape_of(p: &Placed) -> Option<Shape> {
         rrect_corners(r, corners)
     };
     match &l.kind {
+        Kind::Frame {
+            combine: Some(how), ..
+        } => combined(*how, &p.children).map(Shape::Path),
         Kind::Rect { corner_radius, .. } | Kind::Frame { corner_radius, .. } => {
             Some(Shape::Rect(rounded(*corner_radius)))
         }
@@ -149,6 +152,30 @@ pub(super) fn shape_of(p: &Placed) -> Option<Shape> {
         )),
         _ => None,
     }
+}
+
+/// `parts`' outlines, each where its own transform puts it, made one.
+fn combined(how: Combine, parts: &[Placed]) -> Option<Path> {
+    let op = match how {
+        Combine::Union => PathOp::Union,
+        Combine::Subtract => PathOp::Difference,
+        Combine::Intersect => PathOp::Intersect,
+    };
+    parts
+        .iter()
+        .filter_map(|p| {
+            let path = match &p.layer.kind {
+                // With no fill of its own an arc is an open line; as a part
+                // it's the wedge.
+                Kind::Ellipse { arc: Some(a), .. } => arc_path(super::paint::sk_rect(p.rect), a),
+                _ => shape_of(p)?.path(),
+            };
+            Some(match super::matrix(p) {
+                Some(m) => path.make_transform(&m),
+                None => path,
+            })
+        })
+        .reduce(|all, part| all.op(&part, op).unwrap_or(all))
 }
 
 /// A regular polygon inscribed in `r`, first corner at the top; with

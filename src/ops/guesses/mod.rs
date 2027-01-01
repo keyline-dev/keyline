@@ -5,6 +5,7 @@
 
 mod css;
 pub(crate) mod dollar;
+mod filter;
 mod names;
 
 use serde_json::{Map, Value, json};
@@ -55,12 +56,29 @@ pub(crate) fn normalize(v: &mut Value) {
     if let Some(Value::Array(children)) = o.get_mut("children") {
         children.iter_mut().for_each(normalize);
     }
+    combined_paint(o);
+}
+
+/// A `combine` frame with no paint of its own takes its first child's, as
+/// Figma's boolean groups do: the children's own is never drawn.
+fn combined_paint(o: &mut Map<String, Value>) {
+    let own = ["fill", "stroke", "style"];
+    if !o.contains_key("combine") || own.iter().any(|k| o.contains_key(*k)) {
+        return;
+    }
+    let first = o.get("children").and_then(|c| c.get(0));
+    let paint: Vec<(String, Value)> = ["fill", "stroke"]
+        .iter()
+        .filter_map(|k| Some(((*k).to_owned(), first?.get(*k)?.clone())))
+        .collect();
+    o.extend(paint);
 }
 
 /// The fields of a layer, a style (no `kind`) or a `media` change.
 pub(crate) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
     css::fields(o);
     names::fields(o, kind);
+    filter::fields(o);
 }
 
 /// A frame with padding, a gap or alignment but no direction, as a padded
@@ -226,6 +244,18 @@ mod tests {
             Some(json!("row"))
         );
         assert_eq!(read(json!({"type": "frame", "children": []})), None);
+    }
+
+    #[test]
+    fn a_combined_shape_without_paint_takes_its_first_childs() {
+        let mut v = json!({"type": "frame", "combine": "subtract", "children": [
+            {"type": "rect", "color": "#F00"}, {"type": "ellipse", "fill": "#00F"}]});
+        normalize(&mut v);
+        assert_eq!(v["fill"], json!("#F00"));
+        let mut v = json!({"type": "frame", "combine": "union", "fill": "#0F0",
+            "children": [{"type": "rect", "fill": "#F00"}]});
+        normalize(&mut v);
+        assert_eq!(v["fill"], json!("#0F0"));
     }
 
     #[test]

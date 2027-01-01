@@ -20,6 +20,10 @@ pub(super) fn paints_nothing(l: &Layer) -> bool {
             | Kind::Path { .. }
             | Kind::Line { .. }
             | Kind::Icon { .. }
+            | Kind::Frame {
+                combine: Some(_),
+                ..
+            }
     );
     if !drawn || l.look.backdrop_blur > 0.0 || animates_color(l) {
         return false;

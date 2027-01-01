@@ -83,8 +83,12 @@ impl Ctx<'_> {
         if let Some(img) = self.rasters.get(id) {
             return Ok(img.clone());
         }
-        let img = Image::from_encoded(Data::new_copy(&bytes()?))
-            .ok_or_else(|| anyhow!("asset {id}: can't decode image"))?;
+        let img = if a.lut {
+            super::lut::parse(&bytes()?).with_context(|| format!("asset {id}"))?
+        } else {
+            Image::from_encoded(Data::new_copy(&bytes()?))
+                .ok_or_else(|| anyhow!("asset {id}: can't decode image"))?
+        };
         self.rasters.insert(id.to_owned(), img.clone());
         Ok(img)
     }
@@ -100,7 +104,11 @@ pub(super) fn decoded(scene: &Scene, assets_dir: &Path) -> HashMap<String, Image
         .filter(|(_, a)| !a.svg && a.clip.is_none())
         .filter_map(|(id, a)| {
             let bytes = std::fs::read(assets_dir.join(&a.sha256)).ok()?;
-            let img = Image::from_encoded(Data::new_copy(&bytes))?.make_raster_image(None, None)?;
+            let img = if a.lut {
+                super::lut::parse(&bytes).ok()?
+            } else {
+                Image::from_encoded(Data::new_copy(&bytes))?.make_raster_image(None, None)?
+            };
             Some((id.clone(), img))
         })
         .collect()

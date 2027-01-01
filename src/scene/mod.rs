@@ -3,6 +3,7 @@
 //! Every field has a default and defaults are omitted when serialized, so the
 //! stored JSON stays as small as what the agent wrote.
 
+mod adjust;
 mod check;
 mod constraints;
 mod de;
@@ -30,15 +31,16 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use adjust::{Adjust, HueShift, Hues, Key};
 pub use constraints::{Constraints, HConstraint, Pin, VConstraint};
 pub use fill::{
-    Adjust, Common, GradientFill, ImagePaint, NoisePaint, Paint, PatternKind, PatternPaint, Solid,
+    Common, GradientFill, ImagePaint, NoisePaint, Paint, PatternKind, PatternPaint, Solid,
 };
 pub use frame_layout::FrameLayout;
 pub use gradient::{Gradient, GradientKind, Stop};
 pub use grid::{Area, Grid, GridLine, MAX_TRACKS, Track, Tracks};
 pub use keys::check_keys;
-pub use kind::{Arc, FillRule, FitPath, IconSet, Kind};
+pub use kind::{Arc, Combine, FillRule, FitPath, IconSet, Kind};
 pub use layer::{Layer, StyleRef};
 pub use length::{Inset, Length, Place, Position, Spot};
 pub use look::{EdgeStyle, Edges, Look, OneOrMany, Radius, Side};
@@ -148,6 +150,10 @@ pub struct Asset {
     /// Whether the asset is an SVG, rasterized at draw size.
     #[serde(default, skip_serializing_if = "is_false")]
     pub svg: bool,
+    /// Whether the asset is a `.cube` color look, for a `filter`'s `lut`;
+    /// its width and height are 0.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lut: bool,
     /// For a video clip or a sound: its length and frame rate (0 for a sound).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<Clip>,

@@ -82,7 +82,7 @@ pub fn each_frame(
 }
 
 /// An image's pixels as unpremultiplied RGBA.
-fn rgba(image: &skia_safe::Image) -> Result<Frame> {
+pub(super) fn rgba(image: &skia_safe::Image) -> Result<Frame> {
     let (w, h) = (image.width(), image.height());
     let info = ImageInfo::new((w, h), ColorType::RGBA8888, AlphaType::Unpremul, None);
     let row = usize::try_from(w)? * 4;

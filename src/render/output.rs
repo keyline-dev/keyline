@@ -311,6 +311,31 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_in_perspective_prints_at_300_dpi() {
+        let dir = std::env::temp_dir().join(format!("keyline-pdf-corners-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut photo = skia_safe::surfaces::raster_n32_premul((1200, 800)).unwrap();
+        photo.canvas().clear(skia_safe::Color::RED);
+        let png = super::encode_png(&photo.image_snapshot()).unwrap();
+        std::fs::write(dir.join("red"), png).unwrap();
+        let scene: crate::scene::Scene = serde_json::from_value(serde_json::json!({
+            "width": 300, "height": 200, "sizes": [{"id": "page", "width": 300, "height": 200}],
+            "assets": {"photo": {"sha256": "red", "width": 1200, "height": 800}},
+            "layers": [{"id": "p", "type": "image", "asset": "photo", "width": 240, "height": 160,
+                "corners": [[0, 0], [1, 0.1], [1, 0.9], [0, 1]]}]}))
+        .unwrap();
+        let pdf = render_pdf(&[(&scene, &scene.sizes[0])], &dir, 90).unwrap();
+        let text = String::from_utf8_lossy(&pdf).into_owned();
+        let widths = text.split("/Width ").skip(1);
+        let widest = widths
+            .filter_map(|t| t.split_whitespace().next()?.parse::<u32>().ok())
+            .max();
+        // 240 pt at 300 dpi.
+        assert!(widest.is_some_and(|w| w >= 1000), "{widest:?} px");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn an_a4_pdf_is_an_a4_page() {
         let page = |size: &str| {
             let size = crate::scene::SizeSpec::Named(size.into())

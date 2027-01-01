@@ -40,8 +40,7 @@ pub enum Kind {
         /// at every size, over `focus`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subject: Option<[f32; 4]>,
-        /// Color adjustments (brightness, contrast, saturate, grayscale,
-        /// sepia, hue, duotone, tint).
+        /// Color adjustments.
         #[serde(rename = "filter", default, skip_serializing_if = "Adjust::is_none")]
         adjust: Adjust,
     },
@@ -293,6 +292,11 @@ pub enum Kind {
             skip_serializing_if = "is_true"
         )]
         clip: bool,
+        /// Merges the children's outlines into this frame's one shape: its
+        /// fill, stroke and shadow follow it, and the children aren't drawn
+        /// themselves (none).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        combine: Option<Combine>,
         /// Background fill; none when omitted.
         #[serde(skip)]
         color: Option<Color>,
@@ -452,6 +456,18 @@ pub struct Arc {
     /// Hole in the middle as a share of the radius, 0–1: a ring (0).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub inner: f32,
+}
+
+/// How a frame's children make one shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Combine {
+    /// Everything any child covers.
+    Union,
+    /// The first child without the others.
+    Subtract,
+    /// Only where every child overlaps.
+    Intersect,
 }
 
 /// Which regions of a path count as inside.

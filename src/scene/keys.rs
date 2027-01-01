@@ -63,6 +63,7 @@ impl Kind {
             Kind::Frame { .. } => &[
                 "children",
                 "clipsContent",
+                "combine",
                 "flexDirection",
                 "justifyContent",
                 "alignItems",
@@ -118,6 +119,8 @@ const COMMON_KEYS: &[&str] = &[
     "scale",
     "translate",
     "skew",
+    "corners",
+    "bend",
     "flipX",
     "flipY",
     "edges",

@@ -91,6 +91,16 @@ pub struct Look {
     /// Mirror vertically (false).
     #[serde(default, skip_serializing_if = "is_false")]
     pub flip_y: bool,
+    /// Where the box's corners are drawn, top-left, top-right, bottom-right,
+    /// bottom-left, each `[x, y]` as a share of the box: a screenshot put
+    /// onto a photographed screen, in perspective (none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<[[f32; 2]; 4]>,
+    /// How far each side's middle bows out, `[top, right, bottom, left]`, as
+    /// a share of the box's height (top and bottom) or width; negative bows
+    /// in. A label around a mug: `[-0.06, 0, 0.06, 0]` ([0, 0, 0, 0]).
+    #[serde(default, skip_serializing_if = "is_flat")]
+    pub bend: [f32; 4],
     /// Torn or ragged sides: `{sides, depth, seed}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<Edges>,
@@ -149,6 +159,10 @@ fn is_origin(v: &[f32; 2]) -> bool {
     *v == [0.0, 0.0]
 }
 
+fn is_flat(v: &[f32; 4]) -> bool {
+    *v == [0.0; 4]
+}
+
 impl Look {
     /// True when a transform other than rotation is set.
     pub fn transforms(&self) -> bool {
@@ -157,6 +171,7 @@ impl Look {
             || self.skew != [0.0, 0.0]
             || self.flip_x
             || self.flip_y
+            || self.corners.is_some()
     }
 }
 

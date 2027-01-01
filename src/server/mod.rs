@@ -104,7 +104,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Add an image (PNG, JPEG, SVG) from url, path or base64. Returns id and size.",
+        description = "Add an image (PNG, JPEG, SVG) or .cube color look from url, path or base64. Returns id and size.",
         annotations(title = "Add image", read_only_hint = false, destructive_hint = false)
     )]
     async fn asset_add(&self, Parameters(a): Parameters<AssetAddArgs>) -> CallToolResult {
@@ -114,29 +114,30 @@ impl Server {
     #[tool(
         description = "Add layers, drawn bottom to top. CSS names and values. Any layer: {type, id?, role?, parent? \
 (frame id), x, y (px or \"25%\"), width, height (px, \"hug\", \"fill\", \"40%\"), min/maxWidth, min/maxHeight, aspectRatio, \
-place top-left…bottom-right + margin, constraints {horizontal: left|right|center|stretch|scale, vertical: \
-top|bottom|center|stretch|scale}, hidden, opacity, rotate (deg), blendMode, style (name or list), media {size id or \
-landscape|square|portrait|wide|tall: {fields}}, fill, stroke, shadow (each one or a list), blur, backdropBlur, \
-borderRadius (px, [tl,tr,br,bl], \"full\"), mask, scale, translate [x,y], skew, flipX, flipY, edges {sides, depth, seed}}. \
-frame: children, clipsContent (true). Stack: flexDirection row|column|row-reverse|column-reverse (a list is \
-tried in order), gap, padding, alignItems stretch (default)|flex-start|center|flex-end|baseline, justifyContent \
-flex-start|center|flex-end|space-between|space-around|space-evenly, flexWrap; children: alignSelf, flexGrow (alone, it fills), \
-layoutPriority (number; lower gives way first), position absolute. Grid: gridTemplateColumns/Rows (CSS tracks, \
-repeat(auto-fill, minmax(160px, 1fr))), gridTemplateAreas [\"hero side\", …], gap, padding; children: gridArea, or \
-gridRow/gridColumn (\"1 / span 2\"). spacer: free space in a \
-stack. firstFit: children; draws the first that fits. text: text (markup <b> <i> <u> <s> <sup> <sub> <br>, \
+place top-left…bottom-right + margin, constraints {horizontal: left|right|center|stretch|scale, \
+vertical: top|…}, hidden, opacity, rotate, blendMode, style (name or list), media {size id or \
+landscape|square|portrait|wide|tall: {fields}}, fill, stroke, shadow (one or a list), blur, backdropBlur, \
+borderRadius (px, [tl,tr,br,bl], \"full\"), mask, scale, translate [x,y], skew, flipX, flipY, corners [tl,tr,br,bl] \
+(perspective: each [x,y], 0–1 of the box), bend [t,r,b,l] (sides bow out, ±0.5), edges {sides, depth, seed}}. \
+frame: children, clipsContent (true), combine union|subtract|intersect (children as one shape). Stack: flexDirection (a list is \
+tried in order), gap, padding, alignItems, justifyContent, flexWrap; children: alignSelf, flexGrow (alone, it fills), \
+layoutPriority (lower gives way first), position absolute. Grid: gridTemplateColumns/Rows (CSS \
+tracks), gridTemplateAreas, gap, padding; children: gridArea, or \
+gridRow/gridColumn. spacer: free space in a \
+stack. firstFit: children; the first that fits. text: text (markup <b> <i> <u> <s> <sup> <sub> <br>, \
 <span style=\"color:…;font-weight:…\">, style names as tags), fontSize (the max when \
-fitting), fontWeight, color, fontFamily (Inter or any Google Font), textAlign, textAlignVertical, lineHeight (× \
-fontSize), letterSpacing (px), fill (paints the letters, wins over color), textTransform, fontStyle, textDecoration, maxLines, textWrap balance|pretty, trim \
+fitting), fontWeight, color, fontFamily (any Google Font), textAlign, textAlignVertical, lineHeight (× \
+fontSize), letterSpacing, fill (paints the letters, wins over color), textTransform, fontStyle, textDecoration, maxLines, textWrap balance|pretty, trim \
 \"cap\", highlight, padding, curve, leader (\".\" fills a tab gap), knockout. Text box: width+height → shrinks to fit \
 (minimumScaleFactor 0.5) then ellipsis; width → wraps down; neither → one line. \
-image: asset, fit cover|contain|fill|tile, focus [x,y], subject [x,y,w,h] 0–1 for crops, crop {x,y,width,height} 0–1, filter {brightness, contrast, \
-saturate (1 = unchanged), grayscale, sepia, hueRotate, duotone [dark, light], tint, halftone px}. icon: name, set \
-lucide|solid|regular|brands, color (24 px). rect, ellipse (arc {start, end, inner}), polygon (sides, innerRadius → \
+image: asset, fit cover|contain|fill|tile, focus [x,y], subject [x,y,w,h] for crops, crop {x,y,width,height} (all 0–1), filter {brightness, contrast, \
+saturate, grayscale, sepia, hueRotate, duotone [dark, light], tint, halftone px, whiteBalance [warm, magenta], shadows, highlights (±1), \
+curve [[in,out], …], sharpen (0–1), colors {blues: {saturate, …}, …}, lut (asset), key (backdrop color), auto}. icon: name, set \
+lucide|solid|regular|brands, color (24 px). rect, ellipse (arc {start, end, inner}), polygon (sides, innerRadius: \
 star), path (d, or shape: ribbon, bubble, arrow, chevron, tag, arch, shield, heart, cloud, wave, burst, blob-1…6, \
 brush-stroke). line: from x,y by width,height; drawn by stroke. Fill: CSS color or linear-/radial-gradient(), or \
 {color|gradient|image|pattern|noise, opacity, blendMode}; a list stacks, [] none. gradient {type linear|radial|conic, \
-angle (default 180: top to bottom) or from/to, stops [colors] or [{offset, color}]}. Stroke: \"#000\" or {width (1), \
+angle (180: down) or from/to, stops [colors] or [{offset, color}]}. Stroke: \"#000\" or {width (1), \
 color, align inside|center|outside, dash, cap, join, markerStart|markerEnd arrow|triangle|circle|diamond, \
 roughness}. Shadow: {x, y, blur, spread, color, inset}. Mask: a gradient, shape name, \
 {path}, {layer: id} or {image}; mode luminance, invert. Shared: styles {name: {fields}}; tokens \

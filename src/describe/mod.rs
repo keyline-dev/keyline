@@ -93,6 +93,9 @@ fn check(
             .assets
             .iter()
             .map(|(id, a)| {
+                if a.lut {
+                    return format!("{id} lut");
+                }
                 if let (Some(c), 0.0) = (a.clip, a.width) {
                     return format!("{id} sound {}s", (c.duration * 10.0).round() / 10.0);
                 }
@@ -595,6 +598,13 @@ fn line(
         out.insert_str(at, &format!(" {name}"));
     }
     lines.push(out);
+    // Its children are its outline, not layers that show.
+    if let Kind::Frame {
+        combine: Some(_), ..
+    } = l.kind
+    {
+        return;
+    }
     let inner = match &l.kind {
         Kind::Frame { clip: true, .. } => clip.within(shown, &l.id, hugged),
         _ => clip,

@@ -104,7 +104,8 @@ pub(super) fn overlaps<'s>(placed: &[Placed<'s>]) -> HashMap<&'s str, Vec<&'s st
 enum Over<'s> {
     Text(&'s str, Rect, Vec<Rect>),
     Paint(&'s str, Rect),
-    /// A stroke-only shape: only its stroke covers anything.
+    /// A stroke-only shape (only its stroke covers anything) or a
+    /// combined one, by its ink.
     Outline(&'s str, skia_safe::Path),
 }
 
@@ -139,15 +140,26 @@ pub(super) fn covers<'s>(
                     highlight_boxes(p, &own),
                 ));
             } else if shown && painted(p) && alpha * paint_alpha(p) >= OPAQUE {
-                match outline_only(p)
-                    .then(|| crate::render::stroke_ink(p))
-                    .flatten()
-                {
+                // A combined shape covers what's inside its outline: letters
+                // may sit in its hole.
+                let ink = if outline_only(p) {
+                    crate::render::stroke_ink(p)
+                } else {
+                    crate::render::combined(p)
+                };
+                match ink {
                     Some(ink) => order.push(Over::Outline(&l.id, ink.make_transform(&own))),
                     None => order.push(Over::Paint(&l.id, mapped(&own, p.rect))),
                 }
             }
-            if shown {
+            let combined = matches!(
+                l.kind,
+                crate::scene::Kind::Frame {
+                    combine: Some(_),
+                    ..
+                }
+            );
+            if shown && !combined {
                 collect(order, masks, &p.children, (&own, alpha));
             }
         }

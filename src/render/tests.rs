@@ -40,10 +40,12 @@ pub(super) fn pixels_with(
         let tmp = dir.join(format!("{sha}.{:?}.tmp", std::thread::current().id()));
         std::fs::write(&tmp, png).unwrap();
         std::fs::rename(&tmp, dir.join(&sha)).unwrap();
-        let (w, h) = raster_size(png).unwrap();
+        let lut = super::is_cube(png);
+        let (w, h) = raster_size(png).unwrap_or((0.0, 0.0));
+        assert!(lut || w > 0.0, "{id} isn't an image");
         registry.insert(
             (*id).to_owned(),
-            json!({"sha256": sha, "width": w, "height": h}),
+            json!({"sha256": sha, "width": w, "height": h, "lut": lut}),
         );
     }
     let mut v = json!({

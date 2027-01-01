@@ -68,7 +68,7 @@ pub fn at(scene: &Scene, t: f32, assets_dir: &Path) -> (Scene, Vec<Needed>) {
                     tile_scale: 1.0,
                     focus: *focus,
                     subject: None,
-                    adjust: *adjust,
+                    adjust: adjust.clone(),
                 };
             }
             if let Some(children) = l.kind.children_mut() {

@@ -295,6 +295,18 @@ impl Scene {
                 );
             }
         }
+        if let Some((asset, ..)) = l.kind.picture() {
+            super::check::not_a_look(self, asset)?;
+        }
+        if let Kind::Image { adjust, .. } | Kind::Video { adjust, .. } = &l.kind {
+            super::check::adjust(self, adjust)?;
+            if adjust.auto && matches!(l.kind, Kind::Video { .. }) {
+                return Err(
+                    "auto reads one photo; on a clip set whiteBalance, shadows, highlights or curve"
+                        .into(),
+                );
+            }
+        }
         check_lengths(l)?;
         super::check::look(self, l)?;
         super::check::mask(self, l)?;

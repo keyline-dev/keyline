@@ -65,7 +65,7 @@ A layer's final values are built in this order; each step wins over the one befo
 | `tokens` | object | none | Named values, used as `{{name}}` ([Tokens](#tokens)) |
 | `styles` | object | none | Named sets of layer fields ([Styles](#styles)) |
 | `components` | object | none | Named layer trees ([Components](#components)) |
-| `assets` | object | none | Images, SVGs, video clips and sounds added by `asset_add`, by id: `{sha256, width, height}` (a sound's width and height are 0) |
+| `assets` | object | none | Images, SVGs, video clips, sounds and color looks (`.cube`) added by `asset_add`, by id: `{sha256, width, height}` (a sound's and a look's width and height are 0) |
 | `layers` | list of Layer | none | The layer tree, bottom to top |
 | `duration`, `fps`, `loop` | | a still | [Scene timing](#scene-timing) |
 | `audio` | Soundtrack | none | Music under the video ([Soundtrack](#soundtrack)) |
@@ -156,6 +156,8 @@ Every layer has a `type`, the [common fields](#common-fields), and its type's ow
 | `edges` | Edges | none | [Edges](#edges) |
 | `rotate` | Degrees | 0 | About the box center |
 | `scale`, `translate`, `skew`, `flipX`, `flipY` | number, `[x, y]` px, `[x, y]` Degrees, boolean, boolean | 1, [0, 0], [0, 0], false, false | Visual transforms after layout, about the box center; they never move other layers |
+| `corners` | `[[x, y] × 4]` | none | [Perspective](#perspective-and-bend) |
+| `bend` | `[top, right, bottom, left]` | none | [Bowed sides](#perspective-and-bend) |
 | `style` | string or list | none | [Styles](#styles) applied in order |
 | `media` | object | none | Changes for one size or aspect class ([Per size](#per-size)) |
 | `enter`, `exit`, `animate`, `stagger`, `split` | | none | [Motion](#motion) |
@@ -168,6 +170,7 @@ In a stack, children also take the [stack child fields](#stack-children); in a g
 |---|---|---|---|
 | `children` | list of Layer | none | Its layers, bottom to top |
 | `clipsContent` | boolean | true | Clips children to the frame, animated ones included, as in Figma; false lets them show outside it (CSS's `overflow` reads as this) |
+| `combine` | `union`, `subtract`, `intersect` | none | [Combined shapes](#combined-shapes) |
 | `flexDirection`, `justifyContent`, `alignItems`, `flexWrap`, `gap`, `padding` | | | A row or column ([Stacks](#stacks)) |
 | `gridTemplateColumns`, `gridTemplateRows`, `gridTemplateAreas`, `gap`, `padding` | | | A grid ([Grids](#grids)) |
 
@@ -230,6 +233,25 @@ A clip's sound plays with its pictures: from `trimStart`, at `playbackRate`, loo
 | `line` | | | | From the box's top-left by `width, height`, drawn by its `stroke` (black, 1 px); `color` and `strokeWidth` read as its stroke |
 
 A named shape is a real path, so every paint applies: a photo in a blob, a gradient ribbon, a dashed speech bubble.
+
+### Combined shapes
+
+`combine` on a frame makes one shape of its children's outlines, as Figma's boolean groups do. The frame's `fill`, `stroke` and `shadow` follow that shape; the children aren't drawn, and their own paint is ignored (a frame without any takes its first child's).
+
+```json
+{"type": "frame", "width": 200, "height": 200, "combine": "subtract", "fill": "#D0202E", "children": [
+  {"type": "rect", "width": 200, "height": 200, "borderRadius": 40},
+  {"type": "ellipse", "x": 50, "y": 50, "width": 100, "height": 100}
+]}
+```
+
+| `combine` | The shape |
+|---|---|
+| `union` | Everything any child covers |
+| `subtract` | The first child without the others |
+| `intersect` | Only where all of them overlap |
+
+It takes 2 or more children: `rect`, `ellipse` (an `arc` is its wedge), `polygon`, `path` and `frame`, one with its own `combine` included. They're laid out as in any frame, and may turn and move. `scene_describe` lists the frame as one shape.
 
 ### icon
 
@@ -456,7 +478,7 @@ An image fill works on any shape: a photo in a circle is `{"type": "ellipse", "f
 
 ### Filters
 
-`filter` on an image, video or image fill: CSS `filter` functions on their CSS scales:
+`filter` on an image, video or image fill. CSS `filter` functions, on their CSS scales:
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
@@ -466,6 +488,25 @@ An image fill works on any shape: a photo in a circle is `{"type": "ellipse", "f
 | `duotone` | `[dark, light]` Colors | none | Maps dark to light |
 | `tint` | Color | none | Recolors every visible pixel, e.g. a logo in white |
 | `halftone` | px | 0 | Redraws the image as black dots this far apart, larger where it's darker; over a dark background they barely show |
+
+And what photo editors add to them:
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `whiteBalance` | `[warm, magenta]`, −1…1 each | [0, 0] | Toward orange (below 0, blue) and toward magenta (below 0, green); grays keep their brightness |
+| `shadows`, `highlights` | −1…1 | 0 | Brightens or darkens the dark tones, or the light ones: `shadows: 0.5` opens up a backlit face, `highlights: -0.5` brings a bright sky down |
+| `curve` | `[[in, out], …]`, 0–1 | none | The tone curve, through 2 or more points, left to right, flat past the ends. Levels are `[[0.1, 0], [0.9, 1]]` |
+| `sharpen` | 0–1 | 0 | |
+| `colors` | `{reds, yellows, greens, cyans, blues, magentas}` | none | Each `{hueRotate, saturate, brightness}`, for that range of colors only: `{"blues": {"saturate": 0}}`. Grays don't change. A color between two ranges belongs to the one given, or is shared when both are |
+| `lut` | asset id | none | A color look from a `.cube` file (3D, up to 64 steps), added with `asset_add` |
+| `key` | Color, or `{color, tolerance, softness}` | none | Chroma key: makes a colored backdrop (a green screen) transparent and takes its cast off the subject's edges. Give the backdrop's color as it is in the photo. `tolerance` (0–1, 0.7) also takes shadows and folds as it rises; `softness` (0–1, 0.2) is the edge. Gray, white and black can't be keyed |
+| `auto` | boolean | false | Sets levels, gamma and white balance from the photo itself. Not for video, where each frame would differ |
+
+They apply in this order, whatever order they're written in: `sharpen`, `key`, `auto`, `whiteBalance`, `shadows` and `highlights`, `curve`, `colors`, `lut`, `halftone`, then the CSS functions, `duotone` and `tint`.
+
+Photo editors' words read as these: `exposure` in stops as `brightness` (1 stop is 1.37), `temperature` and a number in `tint` as `whiteBalance`, `levels` as a `curve`, and sliders from −100 to 100 as −1 to 1.
+
+For a vignette, put a gradient over the photo with its `fill`: `"fill": "radial-gradient(circle, #0000 45%, #000C 100%)"`.
 
 ### Strokes
 
@@ -498,6 +539,26 @@ An image fill works on any shape: a photo in a circle is `{"type": "ellipse", "f
 ### Blur
 
 `blur` (px) blurs the layer; `backdropBlur` (px) blurs what's behind it within its shape (frosted glass).
+
+### Perspective and bend
+
+Both distort the layer as it's drawn, children included, after layout: nothing else moves, and the other transforms apply on top.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `corners` | `[[x, y] × 4]` | none | Where the box's top-left, top-right, bottom-right and bottom-left corners are drawn, as shares of the box: `[[0, 0], [1, 0], [1, 1], [0, 1]]` is where they are, and they may lie outside it |
+| `bend` | `[top, right, bottom, left]` | [0, 0, 0, 0] | How far each side's middle bows out, as a share of the box's height (top, bottom) or width; below 0 it bows in. Between −0.5 and 0.5 |
+
+To put a screenshot on a photographed screen, give it the photo's box with `fit: "fill"`, and as `corners` the screen's corners as shares of the photo, read off `scene_describe`'s `view` of it:
+
+```json
+{"type": "image", "asset": "screenshot", "width": "fill", "height": "fill", "fit": "fill",
+ "corners": [[0.31, 0.22], [0.68, 0.27], [0.67, 0.71], [0.30, 0.74]]}
+```
+
+A label around a mug seen from a little above: `"bend": [-0.06, 0, 0.06, 0]`. Curved paper: `"bend": [0.1, 0, -0.1, 0]`.
+
+The checks follow `corners`. They read a bent layer as if it were flat. In a PDF, a bent layer, and one in perspective that shows a photo, is a 300 dpi image; other layers in perspective stay vector.
 
 ### Masks
 
@@ -765,6 +826,8 @@ A change that breaks any of these rules is refused whole, with a one-line error 
 - Layout fields on a frame that isn't a stack or grid (`padding` without `flexDirection`), and `margin` without `place`.
 - An unknown token, style, component, asset, parent frame or `media` key; a duplicate layer id.
 - Shots that aren't top level, have no positive `duration`, or whose transition is longer than a shot it joins; `split` on anything but text; `count` on a layer whose text has no `{{n}}`; `draw` or `count` on split text.
+- `corners` that cross or fold, or a `bend` of 0.5 or more; a `combine` with fewer than 2 children, or with text, an image, an icon or a line among them.
+- A `filter`'s `key` on a gray, a `lut` that isn't a `.cube` asset, `auto` on a video, or a `curve` whose points don't run left to right.
 - An `audio` asset without sound, or a negative `volume` (a clip's too), `trimStart`, `fadeIn` or `fadeOut`; a sound used as an image or video.
 
 | Limit | Value |

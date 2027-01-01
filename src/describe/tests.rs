@@ -394,3 +394,34 @@ fn a_video_is_cropped_and_scaled_like_an_image() {
         "{d}"
     );
 }
+
+#[test]
+fn a_combined_shape_is_checked_as_its_outline() {
+    let ring = |fill: serde_json::Value| {
+        let mut v = json!({"id": "ring", "type": "frame", "width": 200, "height": 200, "combine": "subtract",
+            "children": [{"id": "disc", "type": "ellipse", "width": 200, "height": 200},
+                {"id": "hole", "type": "ellipse", "x": 20, "y": 20, "width": 160, "height": 160}]});
+        v["fill"] = fill;
+        let text =
+            json!({"id": "t", "type": "text", "text": "Hi", "x": 90, "y": 90, "fontSize": 20});
+        describe(&scene(json!([text, v])), Some("wide"), false, None).unwrap()
+    };
+    // Text in its hole isn't covered, and its parts, which have no paint of
+    // their own, aren't invisible.
+    assert_eq!(ring(json!("#FF0000")), "ok");
+    assert!(
+        ring(json!([])).contains("warn invisible"),
+        "{}",
+        ring(json!([]))
+    );
+}
+
+#[test]
+fn layers_in_perspective_are_checked_where_they_are_drawn() {
+    let s = scene(
+        json!([{"id": "t", "type": "text", "text": "Hello", "x": 10, "y": 10, "fontSize": 20,
+        "corners": [[-1, 0], [1, 0], [1, 1], [-1, 1]]}]),
+    );
+    let d = describe(&s, Some("wide"), false, None).unwrap();
+    assert!(d.contains("!clipped by canvas: left"), "{d}");
+}

@@ -13,7 +13,7 @@ keyline-mcp exposes seven tools. This page lists each tool's inputs and the exac
 | Tool | Does |
 |---|---|
 | [`scene_create`](#scene_create) | Starts a scene: sizes and background, or a template with its variables set |
-| [`asset_add`](#asset_add) | Adds an image, video clip or sound from a URL, a local path or base64 |
+| [`asset_add`](#asset_add) | Adds an image, video clip, sound or color look from a URL, a local path or base64 |
 | [`layer_add`](#layer_add) | Adds layers, and shared styles, tokens and components |
 | [`layer_update`](#layer_update) | Changes, deletes or detaches layers, styles and components; changes tokens |
 | [`scene_describe`](#scene_describe) | Checks the design at every size, or lists every layer's box |
@@ -159,19 +159,20 @@ video off: no ffmpeg; install it (brew install ffmpeg) or pass --ffmpeg <path>; 
 | Input | Type | Default | Meaning |
 |---|---|---|---|
 | `sceneId` | string, required | | The scene |
-| `url` | string | | Public http(s) URL of a PNG, JPEG, SVG, video clip or sound, or a `data:` URL (an inline SVG) |
+| `url` | string | | Public http(s) URL of a PNG, JPEG, SVG, video clip, sound or `.cube` color look, or a `data:` URL (an inline SVG) |
 | `path` | string | | Or a local file in a [workspace](#workspace) folder, which its description names |
 | `base64` | string | | Or a still image's bytes, base64. They pass through the model, so keep this for small files |
 | `id` | string | generated | The id layers use to refer to it; an existing id is replaced |
 
-Give exactly one of `url`, `path` or `base64`. Video clips (MP4, MOV, WebM…) and sounds (MP3, M4A, WAV…, for a [soundtrack](scene.md#soundtrack)) need [ffmpeg](#ffmpeg) and can't come as base64. SVGs are rasterized at their drawn size, so they stay sharp.
+Give exactly one of `url`, `path` or `base64`. Video clips (MP4, MOV, WebM…) and sounds (MP3, M4A, WAV…, for a [soundtrack](scene.md#soundtrack)) need [ffmpeg](#ffmpeg) and can't come as base64. SVGs are rasterized at their drawn size, so they stay sharp. A `.cube` file is a color look for a [`filter`'s `lut`](scene.md#filters).
 
-Reply: the asset's id, its intrinsic size and the scene version; for a clip, also its length, frame rate and `sound` when it has any; for a sound, `sound` and its length.
+Reply: the asset's id, its intrinsic size and the scene version; for a clip, also its length, frame rate and `sound` when it has any; for a sound, `sound` and its length; for a color look, `lut`.
 
 ```text
 photo 864×530 v1
 beach 1920×1080 12.5s 30fps sound v2
 song sound 184.3s v3
+teal-orange lut v4
 ```
 
 When a URL's server can't be reached or fails and a [copy kept from before](#data-directory) stands in, a second line says which URL and why; `scene_create` says the same for a template and each of its files:

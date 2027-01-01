@@ -109,6 +109,7 @@ impl Server {
         };
         let asset = self.ingest(&bytes, a.base64.is_some())?;
         let (width, height, clip) = (asset.width, asset.height, asset.clip);
+        let lut = asset.lut;
         let id = a.id.unwrap_or_else(|| format!("a{}", &asset.sha256[..6]));
         let (_, scene) = self
             .edit(&a.scene_id, |s| {
@@ -117,6 +118,9 @@ impl Server {
                 Ok(())
             })
             .await?;
+        if lut {
+            return Ok(format!("{id} lut v{}{note}", scene.version));
+        }
         if let (Some(c), 0.0) = (clip, width) {
             // A sound file: no picture to measure.
             let secs = (c.duration * 10.0).round() / 10.0;
@@ -145,6 +149,17 @@ impl Server {
         if still.is_some() && bytes.len() > MAX_ASSET_BYTES {
             return Err(format!("image larger than {} MB", MAX_ASSET_BYTES >> 20));
         }
+        if still.is_none() && crate::render::is_cube(bytes) {
+            crate::render::parse_lut(bytes).map_err(err)?;
+            return Ok(Asset {
+                sha256: self.store.put_asset(bytes).map_err(err)?,
+                width: 0.0,
+                height: 0.0,
+                svg: false,
+                lut: true,
+                clip: None,
+            });
+        }
         if still.is_none() && inline {
             return Err("not a PNG, JPEG or SVG; a video comes by path or url, not base64".into());
         }
@@ -154,7 +169,7 @@ impl Server {
             None => {
                 let file = self.store.assets_dir().join(&sha256);
                 let (w, h, clip) = crate::video::probe::probe(&file)?
-                    .ok_or("not a PNG, JPEG, SVG, video or sound (MP3, M4A, WAV)")?;
+                    .ok_or("not a PNG, JPEG, SVG, video, sound (MP3, M4A, WAV) or .cube look")?;
                 (w, h, false, Some(clip))
             }
         };
@@ -163,6 +178,7 @@ impl Server {
             width,
             height,
             svg,
+            lut: false,
             clip,
         })
     }

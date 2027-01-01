@@ -1,6 +1,6 @@
 //! Checks for paint, effects, masks and shapes: what serde can't express.
 
-use super::{Gradient, Kind, Layer, MaskSource, Paint, Scene, Stroke};
+use super::{Adjust, Gradient, Kind, Layer, MaskSource, Paint, Scene, Stroke};
 
 /// A gradient needs 2+ stops, each at 0–1.
 pub(super) fn gradient(g: &Gradient) -> Result<(), String> {
@@ -51,6 +51,81 @@ pub(super) fn look(scene: &Scene, l: &Layer) -> Result<(), String> {
     if look.scale <= 0.0 {
         return Err("scale must be > 0".into());
     }
+    if look.corners.is_some_and(|c| !convex(c)) {
+        return Err(
+            "corners are the box's top-left, top-right, bottom-right and bottom-left, in that \
+order, each [x, y] as a share of the box (0–1), with no side crossing another"
+                .into(),
+        );
+    }
+    if look.bend.iter().any(|b| b.abs() >= 0.5) {
+        return Err(
+            "bend is [top, right, bottom, left], each a share of the box between -0.5 and 0.5"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Whether four points, in order, make a shape whose every corner turns the
+/// same way: what a flat box can look like in perspective.
+fn convex(c: [[f32; 2]; 4]) -> bool {
+    let turns = [0, 1, 2, 3].map(|i| {
+        let ([ax, ay], [bx, by], [cx, cy]) = (c[i], c[(i + 1) % 4], c[(i + 2) % 4]);
+        (bx - ax) * (cy - by) - (by - ay) * (cx - bx)
+    });
+    turns.iter().all(|t| *t > 1e-6) || turns.iter().all(|t| *t < -1e-6)
+}
+
+/// A `filter`: its ranges, its look's asset, and a key with a color to key.
+pub(super) fn adjust(scene: &Scene, a: &Adjust) -> Result<(), String> {
+    let within = |v: f32| (-1.0..=1.0).contains(&v);
+    if !a.white_balance.iter().all(|v| within(*v)) {
+        return Err("whiteBalance is [warm, magenta], each -1 to 1".into());
+    }
+    if !within(a.highlights) || !within(a.shadows) {
+        return Err("highlights and shadows are -1 to 1".into());
+    }
+    if !(0.0..=1.0).contains(&a.sharpen) {
+        return Err("sharpen is 0 to 1".into());
+    }
+    let share = |p: &[f32; 2]| p.iter().all(|v| (0.0..=1.0).contains(v));
+    let rising = a.curve.windows(2).all(|w| w[1][0] - w[0][0] > 1e-3);
+    if a.curve.len() == 1 || !a.curve.iter().all(share) || !rising {
+        return Err("curve is 2 or more [in, out] points, 0 to 1, each in above the last".into());
+    }
+    let shifts = a.colors.iter().flat_map(|h| h.ranges()).flatten();
+    if shifts
+        .into_iter()
+        .any(|s| s.saturate < 0.0 || s.brightness < 0.0)
+    {
+        return Err("colors: saturate and brightness are 0 or more".into());
+    }
+    if let Some(key) = &a.key {
+        if !(0.0..=1.0).contains(&key.tolerance) || !(0.0..=1.0).contains(&key.softness) {
+            return Err("key: tolerance and softness are 0 to 1".into());
+        }
+        if crate::render::colorfulness(key.color) < 0.05 {
+            return Err(
+                "key: a gray, white or black backdrop can't be keyed; it works on a colored one, \
+such as green"
+                    .into(),
+            );
+        }
+    }
+    match &a.lut {
+        Some(id) if !scene.assets.get(id).is_some_and(|x| x.lut) => Err(format!(
+            "lut: {id} isn't a look; add a .cube file with asset_add"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// An asset drawn as a picture can't be a look.
+pub(super) fn not_a_look(scene: &Scene, id: &str) -> Result<(), String> {
+    if scene.assets.get(id).is_some_and(|a| a.lut) {
+        return Err(format!("{id} is a color look; use it in a filter's lut"));
+    }
     Ok(())
 }
 
@@ -58,6 +133,10 @@ fn paint(scene: &Scene, p: &Paint) -> Result<(), String> {
     let c = p.common();
     if !(0.0..=1.0).contains(&c.opacity) {
         return Err("fill opacity must be 0–1".into());
+    }
+    if let Paint::Image(i) = p {
+        adjust(scene, &i.adjust)?;
+        not_a_look(scene, &i.image)?;
     }
     match p {
         Paint::Gradient(g) => gradient(&g.gradient),
@@ -101,7 +180,7 @@ pub(super) fn mask(scene: &Scene, l: &Layer) -> Result<(), String> {
             }
             Ok(())
         }
-        MaskSource::Image(_) => Ok(()),
+        MaskSource::Image(id) => not_a_look(scene, id),
     }
 }
 
@@ -130,6 +209,38 @@ pub(super) fn shape(l: &Layer) -> Result<(), String> {
             )),
             _ => Err("a path needs d or shape (not both)".into()),
         },
+        Kind::Frame {
+            combine: Some(_),
+            children,
+            ..
+        } => {
+            let part = |c: &Layer| {
+                matches!(
+                    c.kind,
+                    Kind::Rect { .. }
+                        | Kind::Ellipse { .. }
+                        | Kind::Polygon { .. }
+                        | Kind::Path { .. }
+                        | Kind::Frame { .. }
+                )
+            };
+            if children.len() < 2 {
+                return Err("combine needs 2 or more shapes as children".into());
+            }
+            match children.iter().find(|c| !part(c)) {
+                Some(c) => Err(format!(
+                    "combine joins shapes (rect, ellipse, polygon, path, frame); {} is {} {}",
+                    c.id,
+                    if matches!(c.kind, Kind::Icon { .. } | Kind::Image { .. }) {
+                        "an"
+                    } else {
+                        "a"
+                    },
+                    c.kind.name()
+                )),
+                None => Ok(()),
+            }
+        }
         Kind::Ellipse { arc: Some(a), .. } if !(0.0..1.0).contains(&a.inner) => {
             Err("arc inner must be 0–1".into())
         }

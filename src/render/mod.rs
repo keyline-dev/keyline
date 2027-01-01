@@ -1,12 +1,26 @@
 //! Draws a laid-out scene with Skia on the CPU and encodes it as PNG.
 
+mod adjust;
 mod animated;
+mod bend;
+mod css_filter;
 mod effects;
 mod fills;
 mod image;
+mod lut;
 mod mask;
 mod output;
 mod paint;
+
+/// The outline a frame's `combine` makes of its children, in layout px.
+pub fn combined(p: &Placed) -> Option<skia_safe::Path> {
+    match &p.layer.kind {
+        Kind::Frame {
+            combine: Some(_), ..
+        } => shape::shape_of(p).map(|s| s.path()),
+        _ => None,
+    }
+}
 
 /// The ink of a stroke-only shape (an outline with no fill): its widest
 /// stroke along its outline, as a filled path in layout px. `None` for a
@@ -39,6 +53,8 @@ pub fn stroke_ink(p: &Placed) -> Option<skia_safe::Path> {
 }
 
 #[cfg(test)]
+mod adjust_tests;
+#[cfg(test)]
 mod paint_tests;
 mod rough;
 mod shape;
@@ -68,14 +84,19 @@ use image::{CENTER, image_rect, svg_image};
 use output::encode_png;
 use paint::{sk_blend, sk_color, sk_rect};
 
+pub use adjust::colorfulness;
 pub use animated::{animation_dims, each_frame, render_apng, render_gif};
 pub use effects::matrix;
 pub use image::{aim, image_crop, image_scale, raster_size, svg_size};
+pub use lut::{is_cube, parse as parse_lut};
 pub use output::{Cell, Encoded, Format, contact_sheet, encode, render_pdf};
 pub use text_extras::{curve_sagitta, leader_clashes};
 
 /// Largest side, in pixels, an SVG is rasterized at.
 const MAX_SVG_PX: f32 = 8192.0;
+
+/// Image px per point on a PDF page: 300 dpi.
+const PDF_PX: f32 = 300.0 / 72.0;
 
 /// Renders `size` at `px` device pixels per scene pixel (1 for full size,
 /// less for previews) on the CPU. `assets_dir` holds asset bytes named by
@@ -228,10 +249,28 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     /// Draws one placed layer and its children; `root` is the whole tree.
     fn draw(&mut self, canvas: &skia_safe::Canvas, p: &Placed, root: &[Placed]) -> Result<()> {
-        let l = p.layer;
-        if self.mask_layers.contains(&l.id) && !self.drawing_mask {
+        if self.mask_layers.contains(&p.layer.id) && !self.drawing_mask {
             return Ok(());
         }
+        let look = &p.layer.look;
+        let print = self.pdf && look.corners.is_some() && bend::has_photo(p);
+        if print || look.bend != [0.0; 4] {
+            self.draw_bent(canvas, p, root)
+        } else {
+            self.draw_flat(canvas, p, root, true)
+        }
+    }
+
+    /// [`Ctx::draw`] for a layer as laid out, its `bend` left out; without
+    /// its own visual transform unless `moved`.
+    fn draw_flat(
+        &mut self,
+        canvas: &skia_safe::Canvas,
+        p: &Placed,
+        root: &[Placed],
+        moved: bool,
+    ) -> Result<()> {
+        let l = p.layer;
         let blur = l.look.blur * p.k;
         // A frame whose text knocks out must be its own group, so only the
         // frame is erased, not what's behind it.
@@ -261,7 +300,9 @@ impl Ctx<'_> {
         } else {
             canvas.save();
         }
-        effects::transform(canvas, p);
+        if moved {
+            effects::transform(canvas, p);
+        }
         if let Some(e) = &l.look.edges {
             canvas.clip_path(
                 &rough::torn(sk_rect(p.rect), e, p.k),
@@ -297,6 +338,10 @@ impl Ctx<'_> {
             }
         }
         match &l.kind {
+            // Its children are its outline, already drawn.
+            Kind::Frame {
+                combine: Some(_), ..
+            } => {}
             Kind::Frame { clip, .. } => {
                 canvas.save();
                 if let (true, Some(sh)) = (*clip, &shape) {
@@ -400,10 +445,13 @@ impl Ctx<'_> {
                     // page (points), not every pixel the photo has.
                     let to_page = canvas.local_to_device_as_3x3();
                     let pt = to_page.scale_x().hypot(to_page.skew_y());
-                    let img = image::at_most(&img, drawn.w * pt * 300.0 / 72.0);
+                    let mut img = image::at_most(&img, drawn.w * pt * PDF_PX);
+                    if adjust.sharpen > 0.0 {
+                        img = adjust::sharpen(&img, adjust.sharpen)?;
+                    }
                     let mut paint = Paint::default();
                     paint.set_anti_alias(true);
-                    if let Some(cf) = fills::adjust_filter(adjust) {
+                    if let Some(cf) = self.color_filter(adjust, asset)? {
                         paint.set_color_filter(cf);
                     }
                     canvas.save();
@@ -437,12 +485,7 @@ impl Ctx<'_> {
                 }
                 let mut paint =
                     self.image_paint(asset, p.rect, *fit, crop.as_ref(), tile_scale * p.k, *focus)?;
-                if adjust.halftone > 0.0 {
-                    effects::halftone(&mut paint, adjust.halftone * p.k, (r.left, r.top));
-                }
-                if let Some(cf) = fills::adjust_filter(adjust) {
-                    paint.set_color_filter(cf);
-                }
+                self.adjust(&mut paint, adjust, asset, p.k, (r.left, r.top))?;
                 match shape {
                     Some(shape::Shape::Rect(rr)) if !rr.is_rect() => {
                         shape::Shape::Rect(*rr).fill(canvas, &paint);

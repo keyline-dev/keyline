@@ -5,7 +5,7 @@
 use serde_json::{Map, Value, json};
 
 /// Renames `from` to `to` unless `to` is already given.
-fn rename(o: &mut Map<String, Value>, from: &str, to: &str) {
+pub(super) fn rename(o: &mut Map<String, Value>, from: &str, to: &str) {
     if !o.contains_key(to)
         && let Some(v) = o.remove(from)
     {
@@ -78,6 +78,7 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
             o.entry("flexDirection").or_insert_with(|| d.into());
         }
     }
+    rename(o, "warp", "bend");
     // CSS `overflow` is Figma's clipsContent.
     if let Some(v) = o.remove("overflow") {
         o.entry("clipsContent").or_insert((v != "visible").into());

@@ -15,16 +15,16 @@ pub(super) fn sigma(blur: f32) -> f32 {
     blur / 2.0
 }
 
-/// Applies rotation, skew, scale, flips and offset about the box center.
+/// Applies a layer's visual transform: see [`matrix`].
 pub(super) fn transform(canvas: &skia_safe::Canvas, p: &Placed) {
     if let Some(m) = matrix(p) {
         canvas.concat(&m);
     }
 }
 
-/// `p`'s own visual transform (offset, rotation, skew, scale, flips, about
-/// its box center), or `None` when it has none. The checks map boxes
-/// through the same matrix the renderer draws with.
+/// `p`'s own visual transform (its corners moved, then offset, rotation,
+/// skew, scale and flips about its box center), or `None` when it has none.
+/// The checks map boxes through the same matrix the renderer draws with.
 pub fn matrix(p: &Placed) -> Option<skia_safe::Matrix> {
     let l = p.layer;
     if !l.look.transforms() && l.rotation == 0.0 {
@@ -40,7 +40,17 @@ pub fn matrix(p: &Placed) -> Option<skia_safe::Matrix> {
     m.pre_skew((sx.to_radians().tan(), sy.to_radians().tan()), None);
     m.pre_scale((l.look.scale * fx, l.look.scale * fy), None);
     m.pre_translate((-c.x, -c.y));
+    if let Some(to) = l.look.corners.and_then(|c| onto(sk_rect(p.rect), c)) {
+        m.pre_concat(&to);
+    }
     Some(m)
+}
+
+/// The perspective that puts `r`'s corners, clockwise from the top-left, at
+/// `to`, shares of `r`. `None` when they don't make a four-sided shape.
+fn onto(r: skia_safe::Rect, to: [[f32; 2]; 4]) -> Option<skia_safe::Matrix> {
+    let to = to.map(|[x, y]| skia_safe::Point::new(r.left + x * r.width(), r.top + y * r.height()));
+    skia_safe::Matrix::from_poly_to_poly(&r.to_quad(None), &to)
 }
 
 /// Blurs what's already drawn behind `shape` (frosted glass).
@@ -61,11 +71,7 @@ pub(super) fn shape_shadow(canvas: &skia_safe::Canvas, shape: &Shape, s: &Shadow
     paint.set_anti_alias(true);
     paint.set_color(sk_color(s.color));
     if s.blur > 0.0 {
-        paint.set_mask_filter(MaskFilter::blur(
-            BlurStyle::Normal,
-            sigma(s.blur * k),
-            false,
-        ));
+        paint.set_mask_filter(MaskFilter::blur(BlurStyle::Normal, sigma(s.blur * k), true));
     }
     let grown = grow(shape, s.spread * k);
     canvas.save();
@@ -115,11 +121,7 @@ pub(super) fn inset_shadow(canvas: &skia_safe::Canvas, shape: &Shape, s: &Shadow
     paint.set_anti_alias(true);
     paint.set_color(sk_color(s.color));
     if s.blur > 0.0 {
-        paint.set_mask_filter(MaskFilter::blur(
-            BlurStyle::Normal,
-            sigma(s.blur * k),
-            false,
-        ));
+        paint.set_mask_filter(MaskFilter::blur(BlurStyle::Normal, sigma(s.blur * k), true));
     }
     canvas.save();
     shape.clip(canvas, ClipOp::Intersect);

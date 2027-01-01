@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::defaults::{center, is_center, is_default, is_one, is_zero, one};
-use super::{BlendMode, Color, Crop, Fit, Gradient};
+use super::{Adjust, BlendMode, Color, Crop, Fit, Gradient};
 
 /// One paint.
 #[derive(Debug, Clone, PartialEq)]
@@ -148,63 +148,6 @@ pub struct NoisePaint {
     /// How the paint composites onto the paints below it (normal).
     #[serde(default, skip_serializing_if = "is_default")]
     pub blend_mode: BlendMode,
-}
-
-/// Image color adjustments, CSS `filter` functions on their CSS scales.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Adjust {
-    /// × each channel: 0 is black, 1 unchanged, 1.5 lighter (1).
-    #[serde(default = "one", skip_serializing_if = "is_one")]
-    pub brightness: f32,
-    /// 0 is flat gray, 1 unchanged, 2 punchier (1).
-    #[serde(default = "one", skip_serializing_if = "is_one")]
-    pub contrast: f32,
-    /// 0 is gray, 1 unchanged, 2 more vivid (1).
-    #[serde(default = "one", skip_serializing_if = "is_one")]
-    pub saturate: f32,
-    /// 0…1: toward black and white.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub grayscale: f32,
-    /// 0…1: toward sepia.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub sepia: f32,
-    /// Hue rotation, degrees (CSS `hue-rotate`).
-    #[serde(rename = "hueRotate", default, skip_serializing_if = "is_zero")]
-    pub hue: f32,
-    /// Maps shadows to the first color and highlights to the second.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duotone: Option<[Color; 2]>,
-    /// Recolors every visible pixel, keeping its alpha (a logo in white).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tint: Option<Color>,
-    /// Halftone dot spacing, px: the image redrawn as black dots, bigger
-    /// where it's darker, on transparent (0: off). `tint` recolors the dots.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub halftone: f32,
-}
-
-impl Default for Adjust {
-    fn default() -> Self {
-        Adjust {
-            brightness: 1.0,
-            contrast: 1.0,
-            saturate: 1.0,
-            grayscale: 0.0,
-            sepia: 0.0,
-            hue: 0.0,
-            duotone: None,
-            tint: None,
-            halftone: 0.0,
-        }
-    }
-}
-
-impl Adjust {
-    /// True when nothing is adjusted.
-    pub fn is_none(&self) -> bool {
-        *self == Adjust::default()
-    }
 }
 
 fn faint() -> Color {
