@@ -30,10 +30,14 @@
 
 ## Why
 
-Most designs people ship today (sale posts, event flyers, ad sets) are made in tools like Canva or Adobe Express. Those tools are built for a person with a mouse, and none is a good backend for an agent:
+Most designs people ship today (sale posts, event flyers, ad sets) are made in tools like Canva or Adobe Express. An agent can work in those now: Canva's connector lets it create, edit and export designs, and Adobe's lets it find an Express template and change its text, images and colors. They suit a design that a person will finish in the editor. keyline is for an agent that does the whole job:
 
-- **Canva and Adobe Express** keep their scene graph private: you can export pixels, not the design.
-- **Browser-based renderers** such as Polotno need headless Chrome on the server.
+- **The same render every time.** A design is a JSON scene and no model generates pixels, so the same scene renders the same design, today or in CI.
+- **Few tokens.** An edit replies with `ok` or what to fix, with the measurement, never with the design itself, so the agent doesn't have to look at a picture to check its work.
+- **Every size at once.** One layout is checked and rendered at all its sizes in one call. Canva's resize needs a paid plan.
+- **Free variants.** One render per row of data, on your machine, with no account or quota. Canva's autofill needs a paid plan.
+
+Browser-based renderers such as Polotno can be automated too, but need headless Chrome on the server.
 
 keyline-mcp is the missing piece: an agent-first design tool, with a design format and renderer built from the ground up for a language model to author, check and export, cheaply and reproducibly. The design stays structured data (a typed layer tree with layout, tokens, styles and components), not pixels, so an agent edits it precisely instead of regenerating an image.
 
