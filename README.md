@@ -238,6 +238,7 @@ cargo test                                         # unit and end-to-end tests
 UPDATE_GOLDEN=1 cargo test --test e2e              # regenerate reference PNGs (deliberately; also e2e_features, e2e_paint, …)
 cargo test --test llm_e2e -- --ignored --nocapture # a real model builds an ad; prints cost
 cargo test -- --ignored web_fonts google_fonts     # web fonts download once and stay cached (network)
+cargo test --release --test perf -- --ignored --nocapture  # time and memory with large photos
 KEYLINE_MCP_BENCH=<label> cargo test --test llm_e2e -- --ignored --nocapture       # keep the run in ../keyline-bench/reference-ad/
 KEYLINE_MCP_BENCH=<label> cargo test --test recreate_e2e -- --ignored --nocapture  # rebuild a local design from its image, scored
 ```

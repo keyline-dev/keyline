@@ -24,6 +24,8 @@ pub struct Mcp {
     pub data: PathBuf,
     /// Characters sent and received through tool calls, for token budgets.
     pub traffic: std::cell::Cell<usize>,
+    /// The server's process, for measuring its memory.
+    pub pid: Option<u32>,
 }
 
 impl Mcp {
@@ -49,21 +51,25 @@ impl Mcp {
     }
 
     async fn start_with(data: PathBuf, args: &[&str]) -> Mcp {
-        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_keyline-mcp"));
-        cmd.args(args);
+        // `KEYLINE_BIN`: another build, to compare with.
+        let bin = std::env::var("KEYLINE_BIN");
+        let mut cmd = tokio::process::Command::new(
+            bin.as_deref().unwrap_or(env!("CARGO_BIN_EXE_keyline-mcp")),
+        );
+        // Reference images are CPU renders, deterministic on each OS
+        // version; `args` may say otherwise.
+        cmd.args(["--renderer", "cpu"]).args(args);
         cmd.arg("--data").arg(&data);
         // A home of its own, so the default workspace (~/keyline) is too.
         let home = data.join("home");
         std::fs::create_dir_all(&home).unwrap();
         cmd.env("HOME", &home).env("USERPROFILE", &home);
-        // Reference images are CPU renders, deterministic on each OS version.
-        cmd.args(["--renderer", "cpu"]);
-        let client =
-            ().serve(TokioChildProcess::new(cmd).expect("spawn server"))
-                .await
-                .expect("MCP handshake");
+        let process = TokioChildProcess::new(cmd).expect("spawn server");
+        let pid = process.id();
+        let client = ().serve(process).await.expect("MCP handshake");
         Mcp {
             client,
+            pid,
             data,
             traffic: 0.into(),
         }
