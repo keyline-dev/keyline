@@ -11,6 +11,7 @@ mod lut;
 mod mask;
 mod output;
 mod paint;
+mod photos;
 
 /// The outline a frame's `combine` makes of its children, in layout px.
 pub fn combined(p: &Placed) -> Option<skia_safe::Path> {
@@ -90,6 +91,7 @@ pub use effects::matrix;
 pub use image::{aim, image_crop, image_scale, raster_size, svg_size};
 pub use lut::{is_cube, parse as parse_lut};
 pub use output::{Cell, Encoded, Format, contact_sheet, encode, render_pdf};
+pub use photos::{DEFAULT_MB as DEFAULT_PHOTO_CACHE_MB, keep_photos};
 pub use text_extras::{curve_sagitta, leader_clashes};
 
 /// Largest side, in pixels, an SVG is rasterized at.

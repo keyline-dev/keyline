@@ -345,6 +345,7 @@ Every setting is a flag; each takes its value after a space or as `--flag=value`
 | `--renderer gpu\|cpu` | `gpu` | `gpu` renders on the GPU and falls back to the CPU; `cpu` always uses the CPU |
 | `--ffmpeg <path>` | `ffmpeg` on the PATH | The ffmpeg program; ffprobe is looked for next to it, else on the PATH |
 | `--encoder <name>` | `auto` | H.264 encoder: `auto` (a GPU encoder that works, else `libx264`), `software`, or an ffmpeg encoder name |
+| `--photo-cache <MB>` | `512` | Memory for decoded images, shared by every render, preview and check, so a photo is decoded once; the least recently used go first. A 12-megapixel photo takes 46 MB. An image bigger than the whole cache is drawn but not kept, and `0` keeps none |
 | `-h`, `--help` | | Prints the flags |
 
 An MCP client passes them in `args`:

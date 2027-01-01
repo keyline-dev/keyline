@@ -2,6 +2,7 @@
 //! paint that shows it.
 
 use std::collections::HashMap;
+use std::io::Read as _;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
@@ -11,6 +12,7 @@ use skia_safe::{
 };
 
 use super::paint::sk_rect;
+use super::photos::PHOTOS;
 use super::{Ctx, MAX_SVG_PX};
 use crate::layout::Rect;
 use crate::scene::{Asset, Crop, Fit, Scene};
@@ -70,47 +72,71 @@ impl Ctx<'_> {
     }
 
     pub(super) fn image(&mut self, id: &str, a: &Asset, drawn: Rect) -> Result<Image> {
-        let bytes = || {
-            std::fs::read(self.assets_dir.join(&a.sha256))
-                .with_context(|| format!("asset {id} missing from store"))
-        };
-        if a.svg {
-            // Rasterized at its on-screen pixel size so icons stay sharp.
-            let pw = (drawn.w * self.px).ceil().clamp(1.0, MAX_SVG_PX) as u32;
-            let ph = (drawn.h * self.px).ceil().clamp(1.0, MAX_SVG_PX) as u32;
-            return svg_image(&bytes()?, pw, ph).with_context(|| format!("asset {id}"));
-        }
         if let Some(img) = self.rasters.get(id) {
             return Ok(img.clone());
         }
-        let img = if a.lut {
-            super::lut::parse(&bytes()?).with_context(|| format!("asset {id}"))?
-        } else {
-            Image::from_encoded(Data::new_copy(&bytes()?))
-                .ok_or_else(|| anyhow!("asset {id}: can't decode image"))?
-        };
-        self.rasters.insert(id.to_owned(), img.clone());
+        // An SVG is rasterized at its on-screen pixel size so icons stay sharp.
+        let px = |v: f32| (v * self.px).ceil().clamp(1.0, MAX_SVG_PX) as u32;
+        let svg_px = a.svg.then(|| (px(drawn.w), px(drawn.h)));
+        let img = open(id, a, self.assets_dir, svg_px, self.pdf)?;
+        if !a.svg {
+            self.rasters.insert(id.to_owned(), img.clone());
+        }
         Ok(img)
     }
 }
 
+/// Asset `id`'s file decoded, or as [`PHOTOS`] kept it: a photo, a look's
+/// color strip, or an SVG rasterized at `svg_px`. A PDF embeds a photo's own
+/// bytes, which decoded pixels no longer have, so `pdf` leaves it encoded.
+fn open(
+    id: &str,
+    a: &Asset,
+    assets_dir: &Path,
+    svg_px: Option<(u32, u32)>,
+    pdf: bool,
+) -> Result<Image> {
+    let missing = || format!("asset {id} missing from store");
+    let path = assets_dir.join(&a.sha256);
+    // Opened even when its image is kept: a file gone from the store is an
+    // error each time, not only once the image is forgotten.
+    let mut file = std::fs::File::open(&path).with_context(missing)?;
+    let mut bytes = || {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).with_context(missing)?;
+        anyhow::Ok(bytes)
+    };
+    let encoded = |bytes: &[u8]| {
+        Image::from_encoded(Data::new_copy(bytes))
+            .ok_or_else(|| anyhow!("asset {id}: can't decode image"))
+    };
+    if pdf && !a.lut && svg_px.is_none() {
+        return encoded(&bytes()?);
+    }
+    PHOTOS.get(&(path, svg_px), || {
+        let bytes = bytes()?;
+        if let Some((w, h)) = svg_px {
+            return svg_image(&bytes, w, h).with_context(|| format!("asset {id}"));
+        }
+        if a.lut {
+            return super::lut::parse(&bytes).with_context(|| format!("asset {id}"));
+        }
+        let lazy = encoded(&bytes)?;
+        // `from_encoded` decodes when drawn; this decodes now, once.
+        Ok(lazy.make_raster_image(None, None).unwrap_or(lazy))
+    })
+}
+
 /// Every raster asset of `scene` decoded, by id, to seed each frame of an
-/// animation: a photo then decodes once, not once per frame. Assets that
-/// fail to decode are left out, so drawing reports them.
+/// animation: a photo then decodes once, not once per frame, even one too
+/// big for [`PHOTOS`] to keep. Assets that fail to decode are left out, so
+/// drawing reports them.
 pub(super) fn decoded(scene: &Scene, assets_dir: &Path) -> HashMap<String, Image> {
     scene
         .assets
         .iter()
         .filter(|(_, a)| !a.svg && a.clip.is_none())
-        .filter_map(|(id, a)| {
-            let bytes = std::fs::read(assets_dir.join(&a.sha256)).ok()?;
-            let img = if a.lut {
-                super::lut::parse(&bytes).ok()?
-            } else {
-                Image::from_encoded(Data::new_copy(&bytes))?.make_raster_image(None, None)?
-            };
-            Some((id.clone(), img))
-        })
+        .filter_map(|(id, a)| Some((id.clone(), open(id, a, assets_dir, None, false).ok()?)))
         .collect()
 }
 

@@ -32,6 +32,9 @@ Options:
   --ffmpeg <path>         The ffmpeg program for video (default: ffmpeg on the PATH)
   --encoder <name>        H.264 encoder: auto (default: a working GPU encoder, else
                           libx264), software, or an ffmpeg encoder name
+  --photo-cache <MB>      Memory for decoded images, so a photo is decoded once
+                          for all sizes, checks and renders; the least recently
+                          used go first (default: 512; 0: keep none)
   -h, --help              Print this help
 
 render:
@@ -74,6 +77,9 @@ pub struct Options {
     pub ffmpeg: Option<PathBuf>,
     /// `--encoder`: the H.264 encoder (default `auto`).
     pub encoder: Option<String>,
+    /// `--photo-cache`: MB of decoded images to keep (default
+    /// [`crate::render::DEFAULT_PHOTO_CACHE_MB`]; 0: none).
+    pub photo_cache: Option<usize>,
     /// `-h`/`--help`: print [`HELP`] and exit.
     pub help: bool,
     /// Arguments that aren't flags: a subcommand and its operands.
@@ -159,6 +165,7 @@ impl Options {
                 "--renderer" => o.renderer = value()?.parse()?,
                 "--ffmpeg" => o.ffmpeg = Some(value()?.into()),
                 "--encoder" => o.encoder = Some(value()?),
+                "--photo-cache" => o.photo_cache = Some(number(flag, &value()?)?),
                 "--out" => o.out = Some(value()?.into()),
                 "--size" => o.sizes.push(value()?),
                 "--rows" => o.rows = Some(value()?.into()),
@@ -211,6 +218,7 @@ mod tests {
             "/bin/ffmpeg",
             "--encoder",
             "software",
+            "--photo-cache=64",
             "--folder",
             "/a",
             "--no-motion",
@@ -221,6 +229,7 @@ mod tests {
         assert_eq!(o.renderer, Backend::Cpu);
         assert_eq!(o.ffmpeg, Some("/bin/ffmpeg".into()));
         assert_eq!(o.encoder.as_deref(), Some("software"));
+        assert_eq!(o.photo_cache, Some(64));
         assert_eq!(o.folders, [PathBuf::from("/a")]);
         assert!(o.no_motion && !o.help);
     }
@@ -265,6 +274,12 @@ mod tests {
     }
 
     #[test]
+    fn help_states_the_defaults_in_use() {
+        let mb = crate::render::DEFAULT_PHOTO_CACHE_MB;
+        assert!(HELP.contains(&format!("(default: {mb}; 0: keep none)")));
+    }
+
+    #[test]
     fn placeholders_a_client_left_unfilled_mean_unset() {
         // What Claude Desktop passed with no folder picked.
         let o = parse(&[
@@ -283,6 +298,7 @@ mod tests {
         assert!(e(&["--data"]).contains("--data needs a value"));
         assert!(e(&["--renderer", "metal"]).contains("gpu or cpu"));
         assert!(e(&["--no-motion=maybe"]).contains("true or false"));
+        assert!(e(&["--photo-cache=big"]).contains("--photo-cache takes a number, not big"));
         assert!(e(&["--time", "soon"]).contains("--time takes a number, not soon"));
     }
 }

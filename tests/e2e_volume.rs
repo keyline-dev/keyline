@@ -1,0 +1,144 @@
+//! End-to-end: what keeps many renders of large photos fast must not show.
+//! Files, previews and replies are the same whatever is kept in memory.
+
+// Test support: a panic is how a test reports failure.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use common::{FARMHOUSE_JPG, Mcp, b64, files, flag_svg};
+use serde_json::{Value, json};
+
+/// A photo four ways (corrected, looked up, halftoned, keyed), an SVG at two
+/// sizes, and a frame of each moving for the animated formats.
+async fn busy_scene(mcp: &Mcp) -> String {
+    let made = mcp
+        .ok(
+            "scene_create",
+            json!({"width": 400, "height": 300, "duration": 0.4, "fps": 10, "sizes": [
+                {"id": "wide", "width": 400, "height": 300},
+                {"id": "tall", "width": 200, "height": 420}]}),
+        )
+        .await;
+    let id = made.split(' ').next().unwrap().to_owned();
+    let mut cube = String::from("LUT_3D_SIZE 2\n");
+    for i in 0..8 {
+        cube += &format!("{} {} {}\n", i & 1, (i >> 1) & 1, f64::from(i >> 2) * 0.8);
+    }
+    let photo = std::fs::read(FARMHOUSE_JPG).unwrap();
+    for (asset, bytes) in [
+        ("photo", photo),
+        ("flag", flag_svg().into_bytes()),
+        ("look", cube.into_bytes()),
+    ] {
+        let args = json!({"sceneId": id, "id": asset, "base64": b64(&bytes)});
+        mcp.ok("asset_add", args).await;
+    }
+    let image = |asset: &str, x: i32, y: i32, filter: Value| {
+        json!({"type": "image", "asset": asset, "x": x, "y": y, "width": 190, "height": 140,
+               "filter": filter, "constraints": {"horizontal": "scale", "vertical": "scale"}})
+    };
+    let mut moving = image("photo", 5, 5, json!({"auto": true, "sharpen": 0.4}));
+    moving["animate"] = json!({"scale": [1, 1.2], "duration": 0.4});
+    let layers = json!([
+        moving,
+        image("photo", 205, 5, json!({"lut": "look", "colors": {"greens": {"saturate": 1.5}}})),
+        image("photo", 5, 155, json!({"halftone": 4, "auto": true, "key": "#7FB2E5"})),
+        image("flag", 205, 155, json!({"auto": true})),
+        {"type": "image", "asset": "flag", "x": 300, "y": 10, "width": 60, "height": 40},
+        {"id": "title", "type": "text", "text": "The farm", "x": 20, "y": 120, "width": 360, "fontSize": 40,
+         "color": "#FFFFFF"}
+    ]);
+    mcp.ok("layer_add", json!({"sceneId": id, "layers": layers}))
+        .await;
+    id
+}
+
+/// A reply without the folder its files are in, and those files' bytes.
+fn portable(mcp: &Mcp, reply: &str) -> (String, Vec<Vec<u8>>) {
+    let bytes = files(reply)
+        .map(|(_, path)| std::fs::read(path).unwrap())
+        .collect();
+    let work = mcp.workspace().display().to_string();
+    (reply.replace(&work, ""), bytes)
+}
+
+#[tokio::test]
+async fn kept_photos_change_no_pixel_and_no_reply() {
+    let mut all = Vec::new();
+    // Keeping everything, nothing, and only one photo at a time (6.1 MB).
+    for args in [&[][..], &["--photo-cache", "0"], &["--photo-cache", "7"]] {
+        let name = format!("volume-photos-{}", args.last().unwrap_or(&"default"));
+        let mcp = Mcp::start_args(&name, args).await;
+        let id = busy_scene(&mcp).await;
+        let mut got = Vec::new();
+        for _ in 0..2 {
+            for format in ["png", "jpeg", "webp", "pdf", "apng", "gif"] {
+                let reply = mcp
+                    .call_raw(
+                        "render",
+                        json!({"sceneId": id, "format": format, "preview": true}),
+                    )
+                    .await;
+                let sheet = reply.content.iter().find_map(|c| c.as_image()).unwrap();
+                got.push((
+                    format,
+                    sheet.data.clone(),
+                    portable(&mcp, &common::text(&reply)),
+                ));
+            }
+        }
+        let checks = mcp
+            .ok("scene_describe", json!({"sceneId": id, "full": true}))
+            .await;
+        all.push((args, got, checks.replace(&id, "")));
+        mcp.stop().await;
+    }
+    let (_, kept, kept_checks) = &all[0];
+    for (args, got, checks) in &all[1..] {
+        assert_eq!(checks, kept_checks, "{args:?}");
+        for (a, b) in kept.iter().zip(got) {
+            assert!(a.1 == b.1, "{}'s preview with {args:?}", a.0);
+            // Scene ids are random; only the paths hold one.
+            let plain = |t: &str| {
+                t.split_whitespace()
+                    .filter(|w| !w.contains("/renders/") && !w.contains("\\renders\\"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            assert_eq!(plain(&a.2.0), plain(&b.2.0), "{args:?}");
+            assert!(!a.2.1.is_empty());
+            // A PDF states when it was made.
+            if a.0 != "pdf" {
+                assert!(a.2.1 == b.2.1, "{}'s files with {args:?}", a.0);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_photo_gone_from_the_store_is_an_error_even_when_kept() {
+    let mcp = Mcp::start("volume-gone").await;
+    let id = busy_scene(&mcp).await;
+    mcp.ok("render", json!({"sceneId": id})).await;
+    let assets = mcp.data.join("assets");
+    let photo = std::fs::read_dir(&assets)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .max_by_key(|p| p.metadata().unwrap().len())
+        .unwrap();
+    std::fs::remove_file(photo).unwrap();
+    for format in ["png", "jpeg", "gif"] {
+        let e = mcp
+            .call("render", json!({"sceneId": id, "format": format}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("asset photo missing from store"), "{e}");
+    }
+    let checks = mcp.ok("scene_describe", json!({"sceneId": id})).await;
+    assert!(
+        checks.contains("asset photo !missing from the store"),
+        "{checks}"
+    );
+    mcp.stop().await;
+}

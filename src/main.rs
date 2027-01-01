@@ -4,7 +4,7 @@
 use anyhow::Context as _;
 use keyline_mcp::options::{HELP, Options};
 use keyline_mcp::server::{RenderFile, Server};
-use keyline_mcp::{fonts, local::AllowedDirs, store::Store, text, video};
+use keyline_mcp::{fonts, local::AllowedDirs, render, store::Store, text, video};
 use rmcp::ServiceExt;
 
 #[tokio::main]
@@ -72,6 +72,9 @@ async fn main() -> anyhow::Result<()> {
         .collect();
     fonts::load_cache(&fonts_dir)?;
     text::load_fonts(&dirs)?;
+    if let Some(mb) = o.photo_cache {
+        render::keep_photos(mb);
+    }
     video::configure(video::Settings {
         ffmpeg: o.ffmpeg,
         encoder: o.encoder,
