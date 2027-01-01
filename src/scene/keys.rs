@@ -27,6 +27,8 @@ impl Kind {
                 "loop",
                 "muted",
                 "volume",
+                "fadeIn",
+                "fadeOut",
                 "speech",
             ],
             Kind::Text { .. } => &[

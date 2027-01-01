@@ -48,6 +48,51 @@ pub fn audio_start(file: &Path) -> Result<Option<f64>, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().parse().ok())
 }
 
+/// ffmpeg options fixed in advance.
+pub type Options = &'static [&'static str];
+
+/// For a clip with transparency, ffmpeg's options that decode it, before its
+/// `-i`; `None` for an opaque one, or a file ffprobe can't read (decoding it
+/// says why).
+///
+/// WebM keeps transparency beside the pictures, where only libvpx's decoders
+/// look: ffmpeg's own would show what's behind the clear parts.
+///
+/// # Errors
+/// No ffprobe.
+pub fn transparency(file: &Path) -> Result<Option<Options>, String> {
+    let out = Command::new(super::ffprobe()?)
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=codec_name,pix_fmt:stream_tags"])
+        .args(["-of", "json"])
+        .arg(file)
+        .output()
+        .map_err(|e| format!("can't run ffprobe: {e}"))?;
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let stream = &v["streams"][0];
+    let beside = stream["tags"].as_object().is_some_and(|tags| {
+        tags.iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("alpha_mode") && v == "1")
+    });
+    Ok(match stream["codec_name"].as_str() {
+        Some("vp9") if beside => Some(&["-c:v", "libvpx-vp9"]),
+        Some("vp8") if beside => Some(&["-c:v", "libvpx"]),
+        _ => stream["pix_fmt"]
+            .as_str()
+            .is_some_and(has_alpha)
+            .then_some(&[]),
+    })
+}
+
+/// Whether an ffmpeg pixel format carries alpha: `yuva444p12le`, `argb`, …
+fn has_alpha(pix_fmt: &str) -> bool {
+    [
+        "yuva", "gbrap", "rgba", "bgra", "argb", "abgr", "ya8", "ya16", "pal8",
+    ]
+    .iter()
+    .any(|f| pix_fmt.starts_with(f))
+}
+
 /// The first video stream's `(width, height, clip)`; `(0, 0, clip)` for a
 /// sound file (MP3, M4A, WAV); `None` for anything else (an unknown file, a
 /// still image).
@@ -154,6 +199,18 @@ struct Disposition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_with_alpha_are_told_apart() {
+        for f in ["yuva444p12le", "yuva420p", "argb", "rgba64le", "gbrap10le"] {
+            assert!(has_alpha(f), "{f}");
+        }
+        for f in [
+            "yuv420p", "yuvj420p", "gbrp", "rgb24", "0rgb", "nv12", "gray",
+        ] {
+            assert!(!has_alpha(f), "{f}");
+        }
+    }
 
     #[test]
     fn frames_are_counted_from_the_file() {

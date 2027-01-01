@@ -6,6 +6,7 @@
 pub mod audio;
 pub mod decode;
 pub mod encode;
+mod filters;
 pub mod frame;
 pub mod probe;
 

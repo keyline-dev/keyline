@@ -8,7 +8,7 @@ use super::defaults::{
 };
 use super::{
     Adjust, Align, Color, Crop, Fit, Gradient, ImageFill, Layer, Outline, Range, Resize, Shadow,
-    Stroke, TextCase, TextMore,
+    Stroke, TextCase, TextMore, Volume,
 };
 
 // ponytail: serde can't combine `deny_unknown_fields` with `flatten`, so
@@ -88,15 +88,24 @@ pub enum Kind {
             with = "sound"
         )]
         audio: bool,
-        /// Loudness of the clip's own sound, 1 as recorded (1).
-        #[serde(default = "one", skip_serializing_if = "is_one")]
-        volume: f32,
+        /// Loudness of the clip's own sound, 1 as recorded (1), or points
+        /// over the scene's time (its shot's), as `delay` counts it.
+        #[serde(default, skip_serializing_if = "is_default")]
+        volume: Volume,
+        /// `fadeIn`: seconds its sound takes to rise from silence (0).
+        #[serde(rename = "fadeIn", default, skip_serializing_if = "is_zero")]
+        fade_in: f32,
+        /// `fadeOut`: seconds its sound takes to fall to silence where it
+        /// ends: the clip's end, its shot's or the video's (0).
+        #[serde(rename = "fadeOut", default, skip_serializing_if = "is_zero")]
+        fade_out: f32,
         /// When somebody talks, `[start, end]` in seconds of the clip's
-        /// file: the soundtrack drops then. Without it, all of the clip's
-        /// sound counts once the soundtrack ducks; `[]` is never.
+        /// file, or `true` for all of it: the soundtrack drops then. Without
+        /// it, all of the clip's sound counts once the soundtrack ducks; `[]`
+        /// is never.
         #[serde(
             default,
-            deserialize_with = "spans",
+            deserialize_with = "super::sound::speech",
             skip_serializing_if = "Option::is_none"
         )]
         speech: Option<Vec<[f32; 2]>>,
@@ -491,14 +500,6 @@ pub enum FitPath {
     /// Stretched to the box on each axis (CSS `object-fit: fill`).
     #[serde(rename = "fill")]
     Stretch,
-}
-
-/// `speech` as `[[start, end], …]`.
-fn spans<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<[f32; 2]>>, D::Error> {
-    let v = Option::<serde_json::Value>::deserialize(d)?;
-    v.map(serde_json::from_value).transpose().map_err(|_| {
-        serde::de::Error::custom("speech is [[start, end], …], seconds into the clip's file")
-    })
 }
 
 /// `muted` as a sound flag: `muted: true` is no sound.

@@ -175,9 +175,9 @@ roughness}. Shadow: {x, y, blur, spread, color, inset}. Mask: a gradient, shape 
     #[tool(
         description = "Change or delete layers atomically. Each op: {target: {id}|{role}|{style}|{component, role?}, \
 set: {fields}} or {target, delete: true} or {target: {id}, detach: true} (a use becomes plain layers). A role targets \
-every layer with it; a style or component target changes it everywhere it's used. tokens {name: value} changes \
-tokens. null resets a field. {target: {scene: true}, set: {background, sizes, duration, fps, loop, audio {asset, volume, duck (level under speech), trimStart, fadeIn, \
-fadeOut}}} changes the scene.",
+every layer with it; a style or component target changes it everywhere it's used. null resets a field. \
+{target: {scene: true}, set: {background, sizes, duration, fps, loop, audio [{asset, delay, trimStart, trimEnd, volume, fadeIn, fadeOut, \
+duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
         annotations(
             title = "Change or delete layers",
             read_only_hint = false,
@@ -222,7 +222,7 @@ fadeOut}}} changes the scene.",
 
     #[tool(
         description = "Problems per size, or ok. Defects: !truncated|!overflow (W×H) !clipped !hidden !overlaps !covered !unsafe \
-(safeArea). Advisory: warn contrast. full: the layout.",
+(safeArea). Advisory: warn contrast.",
         annotations(title = "Check scene", read_only_hint = true, destructive_hint = false)
     )]
     async fn scene_describe(&self, Parameters(a): Parameters<SceneDescribeArgs>) -> CallToolResult {
@@ -250,7 +250,7 @@ fadeOut}}} changes the scene.",
 
     #[tool(
         description = "Render each size (PNG, or format jpeg|webp|pdf). Returns each size's path and layout as \
-drawn; maxKB lowers quality to fit; rows renders a variant per row of tokens. preview adds a small image of all sizes.",
+drawn; maxKB lowers quality to fit. preview adds a small image of all sizes.",
         annotations(title = "Render", read_only_hint = false, destructive_hint = false)
     )]
     async fn render(&self, Parameters(a): Parameters<RenderArgs>) -> CallToolResult {

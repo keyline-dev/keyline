@@ -284,7 +284,7 @@ fn encode_once(
     cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
         .args(["-f", "rawvideo", "-pix_fmt", "rgba"])
         .args(["-s", &format!("{w}x{h}"), "-r", &fps.to_string(), "-i", "-"]);
-    let audio = (!clips.is_empty()).then(|| super::audio::ffmpeg_args(clips));
+    let audio = (!clips.is_empty()).then(|| super::filters::ffmpeg_args(clips));
     // H.264 and VP9 want even sides.
     let mut graph = "[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2[v]".to_owned();
     if let Some((input, filter)) = &audio {

@@ -707,7 +707,7 @@ fn blank(a: SceneCreateArgs) -> Result<Scene, String> {
         duration: a.duration,
         fps: a.fps.unwrap_or(30.0),
         looping: a.looping,
-        audio: None,
+        audio: Vec::new(),
         layers: Vec::new(),
         version: 0,
     };

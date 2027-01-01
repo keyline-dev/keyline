@@ -21,6 +21,7 @@ mod mask;
 mod paint;
 mod presets;
 mod resolve;
+mod sound;
 mod stack;
 mod stroke;
 mod text;
@@ -48,6 +49,8 @@ pub use mask::{Mask, MaskMode, MaskSource};
 pub use paint::{BlendMode, Color, Crop, Fit, ImageFill, Outline};
 pub use presets::{PRESETS, SizeSpec, pdf_points_per_px};
 pub use resolve::{ASPECT_CLASSES, aspect_classes};
+pub(crate) use sound::read_tracks;
+pub use sound::{DUCK, Soundtrack, Volume};
 pub use stack::{Dir, Dirs, Gap, Justify, Padding, Stack, StackAlign};
 pub use stroke::{Cap, Join, Marker, Shadow, Stroke, StrokeAlign, StrokeWidth};
 pub use text::{Align, Range, Resize, Shift, TextCase};
@@ -102,10 +105,10 @@ pub struct Scene {
     /// (false: it plays once).
     #[serde(rename = "loop", default, skip_serializing_if = "is_false")]
     pub looping: bool,
-    /// A soundtrack for mp4 and webm, cut to the video's length and mixed
-    /// with the clips' own sound.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio: Option<Soundtrack>,
+    /// Sounds for mp4 and webm (music, voiceover, effects), cut to the
+    /// video's length and mixed with the clips' own: one, or a list.
+    #[serde(default, with = "sound::tracks", skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<Soundtrack>,
     /// Top-level layers, drawn bottom to top.
     #[serde(default)]
     pub layers: Vec<Layer>,
@@ -157,53 +160,6 @@ pub struct Asset {
     /// For a video clip or a sound: its length and frame rate (0 for a sound).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<Clip>,
-}
-
-/// A scene's soundtrack: a sound asset (or a clip's sound) from its start.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Soundtrack {
-    /// The asset whose sound plays: an MP3, M4A or WAV, or a video clip.
-    pub asset: String,
-    /// Loudness, 1 as recorded (1).
-    #[serde(default = "one", skip_serializing_if = "is_one")]
-    pub volume: f32,
-    /// Seconds into the sound where it starts (0).
-    #[serde(default, skip_serializing_if = "defaults::is_zero")]
-    pub trim_start: f32,
-    /// Seconds it takes to rise from silence at the start (0).
-    #[serde(default, skip_serializing_if = "defaults::is_zero")]
-    pub fade_in: f32,
-    /// Seconds it takes to fall to silence at the video's end (0).
-    #[serde(default, skip_serializing_if = "defaults::is_zero")]
-    pub fade_out: f32,
-    /// Its level while somebody talks in a clip, 0–1 of `volume`: `true` is
-    /// 0.2, `false` is 1 (no drop). Without it, 0.2 when a clip has any
-    /// `speech`, else 1.
-    #[serde(
-        default,
-        deserialize_with = "duck",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub duck: Option<f32>,
-}
-
-/// A soundtrack's level under speech when none is given: 14 dB down.
-pub const DUCK: f32 = 0.2;
-
-/// `duck` as a level, or as `true` or `false`.
-fn duck<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged, expecting = "duck is a level from 0 to 1, or true or false")]
-    enum Given {
-        On(bool),
-        Level(f32),
-    }
-    Ok(Option::<Given>::deserialize(d)?.map(|g| match g {
-        Given::On(true) => DUCK,
-        Given::On(false) => 1.0,
-        Given::Level(l) => l,
-    }))
 }
 
 /// A video clip's timing.

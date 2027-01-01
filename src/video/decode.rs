@@ -6,10 +6,13 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use anyhow::{Result, anyhow};
 use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo, images};
+
+use super::probe;
 
 /// One clip frame a drawing needs: the clip's asset file, the moment in
 /// the clip, and the raster key it's drawn from.
@@ -36,6 +39,8 @@ struct Reader {
     w: usize,
     h: usize,
     fps: f32,
+    /// Whether it has transparency: its frames come premultiplied.
+    clear: bool,
     /// What the clip is drawn by, for errors (`video layer intro`).
     name: String,
     /// Index of the next frame the stream will give.
@@ -58,14 +63,23 @@ impl Reader {
     ) -> Result<Reader> {
         let mut command = Command::new(super::ffmpeg().map_err(|e| anyhow!(e))?);
         command.args(["-v", "error"]);
+        let alpha = transparency(file)?;
+        // Scaled as they are, clear pixels would bleed their hidden color
+        // into the edges around them.
+        let premultiply = if alpha.is_some() {
+            "format=gbrap16le,premultiply=inplace=1,"
+        } else {
+            ""
+        };
         if from > 0 {
             #[expect(clippy::cast_precision_loss, reason = "a frame index, far below 2^24")]
             command.args(["-ss", &format!("{:.4}", from as f32 / fps)]);
         }
         let mut child = command
+            .args(alpha.unwrap_or_default())
             .arg("-i")
             .arg(file)
-            .args(["-vf", &format!("fps={fps},scale={w}:{h}")])
+            .args(["-vf", &format!("fps={fps},{premultiply}scale={w}:{h}")])
             .args(["-f", "rawvideo", "-pix_fmt", "rgba", "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -89,6 +103,7 @@ impl Reader {
             w,
             h,
             fps,
+            clear: alpha.is_some(),
             name,
             next: from,
             last: None,
@@ -123,10 +138,21 @@ impl Reader {
                 }
                 break;
             }
+            if self.clear {
+                // Scaling overshoots at hard edges: premultiplied color never
+                // passes its alpha.
+                for [r, g, b, a] in px.as_chunks_mut::<4>().0 {
+                    (*r, *g, *b) = ((*r).min(*a), (*g).min(*a), (*b).min(*a));
+                }
+            }
             let info = ImageInfo::new(
                 (i32::try_from(self.w)?, i32::try_from(self.h)?),
                 ColorType::RGBA8888,
-                AlphaType::Unpremul,
+                if self.clear {
+                    AlphaType::Premul
+                } else {
+                    AlphaType::Unpremul
+                },
                 None,
             );
             self.last = images::raster_from_data(&info, Data::new_copy(&px), self.w * 4);
@@ -136,6 +162,20 @@ impl Reader {
             .clone()
             .ok_or_else(|| anyhow!("the clip has no frames"))
     }
+}
+
+/// [`probe::transparency`] of an asset, asked once: its file never changes,
+/// and a looping clip opens it again each time round.
+fn transparency(file: &Path) -> Result<Option<probe::Options>> {
+    static KNOWN: LazyLock<Mutex<HashMap<PathBuf, Option<probe::Options>>>> =
+        LazyLock::new(Mutex::default);
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(t) = known().get(file) {
+        return Ok(*t);
+    }
+    let t = probe::transparency(file).map_err(|e| anyhow!(e))?;
+    known().insert(file.to_owned(), t);
+    Ok(t)
 }
 
 /// The first line of ffmpeg's error output, without its `[demuxer @ 0x…]`

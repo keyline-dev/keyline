@@ -17,25 +17,7 @@ impl Scene {
         {
             return Err("duration must be > 0 and fps between 1 and 120".into());
         }
-        if let Some(a) = &self.audio {
-            if !self
-                .assets
-                .get(&a.asset)
-                .and_then(|x| x.clip)
-                .is_some_and(|c| c.audio)
-            {
-                return Err(format!(
-                    "audio: {} isn't a sound; add an MP3, M4A or WAV with asset_add",
-                    a.asset
-                ));
-            }
-            if a.volume < 0.0 || a.trim_start < 0.0 || a.fade_in < 0.0 || a.fade_out < 0.0 {
-                return Err("audio: volume, trimStart, fadeIn and fadeOut must be ≥ 0".into());
-            }
-            if a.duck.is_some_and(|d| !valid(d, 0.0, 1.0)) {
-                return Err("audio: duck is the level under speech, 0 to 1".into());
-            }
-        }
+        self.check_audio()?;
         let top: Vec<&str> = self
             .layers
             .iter()
@@ -279,21 +261,21 @@ impl Scene {
             delay,
             speed,
             volume,
+            fade_in,
+            fade_out,
             speech,
             ..
         } = &l.kind
         {
-            if *start < 0.0 || *delay < 0.0 || *volume < 0.0 || !(0.01..=100.0).contains(speed) {
+            let times = [start, delay, fade_in, fade_out];
+            if times.iter().any(|t| **t < 0.0) || !(0.01..=100.0).contains(speed) {
                 return Err(
-                    "trimStart, delay and volume are 0 or more, playbackRate 0.01 to 100".into(),
-                );
-            }
-            if speech.iter().flatten().any(|[a, b]| *a < 0.0 || a >= b) {
-                return Err(
-                    "speech is [[start, end], …], seconds into the clip, each start before its end"
+                    "trimStart, delay, fadeIn and fadeOut are 0 or more, playbackRate 0.01 to 100"
                         .into(),
                 );
             }
+            volume.check()?;
+            super::sound::check_speech(speech.as_deref())?;
         }
         if let Some((asset, ..)) = l.kind.picture() {
             super::check::not_a_look(self, asset)?;
@@ -496,7 +478,7 @@ mod tests {
         assert!(
             s.validate()
                 .unwrap_err()
-                .contains("delay and volume are 0 or more")
+                .contains("trimStart, delay, fadeIn and fadeOut are 0 or more")
         );
         let s: Scene = serde_json::from_value(json!({
             "width": 100, "height": 100, "sizes": [{"id": "a", "width": 100, "height": 100}],

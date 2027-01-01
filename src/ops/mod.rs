@@ -1,7 +1,7 @@
 //! Scene edits behind the MCP tools. Each applies to a copy of the scene and
 //! is committed only if the whole batch validates, so batches are atomic.
 
-mod guesses;
+pub(crate) mod guesses;
 #[cfg(test)]
 mod reuse_tests;
 mod scene_set;

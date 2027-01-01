@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::scene::{Scene, SizeSpec};
+use crate::scene::{Scene, SizeSpec, read_tracks};
 
 /// Applies `set` to the scene's own fields; `null` resets one.
 ///
@@ -31,22 +31,23 @@ pub(super) fn set_scene(scene: &mut Scene, set: &Map<String, Value>) -> Result<(
             "fps" if null => scene.fps = crate::scene::thirty(),
             "fps" => scene.fps = read(k, v)?,
             "loop" => scene.looping = !null && read::<bool>(k, v)?,
-            // A soundtrack by its other names, or by its asset alone.
-            "audio" | "music" | "soundtrack" if null => scene.audio = None,
             "audio" | "music" | "soundtrack" => {
-                scene.audio = Some(match v {
-                    Value::String(asset) => read(k, &serde_json::json!({"asset": asset}))?,
-                    // Without an asset, a change to the soundtrack there is.
-                    Value::Object(change) if !change.contains_key("asset") => {
-                        let mut now = serde_json::to_value(&scene.audio).unwrap_or_default();
-                        if now.is_null() {
-                            return Err(format!("{k}: needs an asset, a sound from asset_add"));
-                        }
-                        super::merge_patch(&mut now, v);
-                        read(k, &now)?
-                    }
-                    _ => read(k, v)?,
-                });
+                let mut v = v.clone();
+                super::guesses::tracks(&mut v);
+                // Without an asset, a change to the track there is.
+                if v.as_object().is_some_and(|o| !o.contains_key("asset")) {
+                    let [one] = scene.audio.as_slice() else {
+                        return Err(if scene.audio.is_empty() {
+                            format!("{k}: needs an asset, a sound from asset_add")
+                        } else {
+                            format!("{k}: there are several tracks; give the whole list again")
+                        });
+                    };
+                    let mut now = serde_json::to_value(one).unwrap_or_default();
+                    super::merge_patch(&mut now, &v);
+                    v = now;
+                }
+                scene.audio = read_tracks(v).map_err(|e| format!("{k}: {e}"))?;
             }
             other => {
                 return Err(format!(

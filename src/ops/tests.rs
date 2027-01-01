@@ -1,7 +1,7 @@
 //! Tests of batched adds and updates: ids, targets, styles and atomicity.
 
 use super::*;
-use crate::scene::Kind;
+use crate::scene::{Kind, Volume};
 
 fn shared(styles: Map<String, Value>) -> Shared {
     Shared {
@@ -294,7 +294,7 @@ fn a_soundtrack_is_set_by_its_asset_alone_and_reset_by_null() {
         serde_json::from_value(json!({"target": {"scene": true}, "set": v})).unwrap()
     };
     update_layers(&mut s, Shared::default(), &[set(json!({"music": "song"}))]).unwrap();
-    assert_eq!(s.audio.as_ref().map(|a| a.asset.as_str()), Some("song"));
+    assert_eq!(s.audio[0].asset, "song");
     let e =
         update_layers(&mut s, Shared::default(), &[set(json!({"audio": "photo"}))]).unwrap_err();
     assert!(e.contains("audio: photo isn't a sound"), "{e}");
@@ -305,15 +305,15 @@ fn a_soundtrack_is_set_by_its_asset_alone_and_reset_by_null() {
         change(json!({"fadeOut": 2, "volume": null})),
     ];
     update_layers(&mut s, Shared::default(), &ops).unwrap();
-    let a = s.audio.clone().unwrap();
+    let a = s.audio[0].clone();
     assert_eq!(
         (a.asset.as_str(), a.volume, a.duck, a.fade_out),
-        ("song", 1.0, Some(0.2), 2.0)
+        ("song", Volume::Level(1.0), Some(0.2), 2.0)
     );
     let e = update_layers(&mut s, Shared::default(), &[change(json!({"duck": "low"}))]);
     assert!(e.unwrap_err().contains("duck is a level from 0 to 1"));
     update_layers(&mut s, Shared::default(), &[set(json!({"audio": null}))]).unwrap();
-    assert_eq!(s.audio, None);
+    assert_eq!(s.audio, []);
     let e = update_layers(&mut s, Shared::default(), &[change(json!({"duck": 0.2}))]);
     assert!(e.unwrap_err().contains("audio: needs an asset"));
 }

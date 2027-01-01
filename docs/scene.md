@@ -68,7 +68,7 @@ A layer's final values are built in this order; each step wins over the one befo
 | `assets` | object | none | Images, SVGs, video clips, sounds and color looks (`.cube`) added by `asset_add`, by id: `{sha256, width, height}` (a sound's and a look's width and height are 0) |
 | `layers` | list of Layer | none | The layer tree, bottom to top |
 | `duration`, `fps`, `loop` | | a still | [Scene timing](#scene-timing) |
-| `audio` | Soundtrack | none | Music under the video ([Soundtrack](#soundtrack)) |
+| `audio` | Track, or a list | none | Music, voiceover and effects over the video ([Soundtrack](#soundtrack)) |
 
 ### Sizes
 
@@ -213,8 +213,11 @@ A clip added with `asset_add`, drawn like an image and under any layers above it
 | `playbackRate` | number | 1 | 0.01–100: 0.5 is slow motion |
 | `loop` | boolean | false | Repeat the clip until the scene ends; otherwise its last frame holds |
 | `muted` | boolean | false | Leaves the clip's own sound out of MP4 and WebM output |
-| `volume` | number | 1 | Loudness of the clip's own sound; 1 is as recorded. It levels clips recorded louder or quieter than the others |
-| `speech` | list of `[start, end]`, Seconds | none | When somebody talks, in the clip file's own time, so it holds however the clip is trimmed, sped up or moved: the [soundtrack](#soundtrack) drops then. `[]` is never |
+| `volume` | number, or [points](#volume-over-time) | 1 | Loudness of the clip's own sound; 1 is as recorded. It levels clips recorded louder or quieter than the others |
+| `fadeIn`, `fadeOut` | Seconds | 0 | Its sound's rise from silence as it starts, and fall to silence where it ends: at the clip's end, its shot's or the video's, whichever is first |
+| `speech` | list of `[start, end]`, Seconds | none | When somebody talks, in the clip file's own time, so it holds however the clip is trimmed, sped up or moved: the [soundtrack](#soundtrack) drops then. `true` is all of it, `[]` never |
+
+A clip with a transparent background shows the layers under it: ProRes 4444, or WebM in VP9 or VP8 (read with ffmpeg's libvpx decoders, which the usual builds have).
 
 A clip's sound plays with its pictures: from `trimStart`, at `playbackRate`, looping with it, and only while its shot is on; several clips' sounds are mixed. Stills (`time`, or a scene at rest) show the clip's frame at that moment.
 
@@ -763,30 +766,48 @@ Frames clip their children, animated ones included: give a frame `clipsContent: 
 
 ### Soundtrack
 
-`audio` puts music (or any sound) under an MP4 or WebM, mixed with the clips' own sound. It starts with the video and is cut to its length.
+`audio` is the sound of an MP4 or WebM beyond its clips' own: music, a voiceover, effects. It's one track or a list of them, each starting at its `delay`, cut to the video's length and mixed with the others and the clips.
 
 ```json
-{"asset": "song", "volume": 0.8, "trimStart": 12, "fadeIn": 0.5, "fadeOut": 1.5}
+[
+  {"asset": "song", "volume": 0.8, "trimStart": 12, "fadeIn": 0.5, "fadeOut": 1.5},
+  {"asset": "voiceover", "delay": 1, "speech": true},
+  {"asset": "whoosh", "delay": 3.2, "trimEnd": 0.8, "fadeOut": 0.2, "duck": false}
+]
 ```
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `asset` | asset id | required | An MP3, M4A or WAV added with `asset_add`, or a video clip whose sound plays |
-| `volume` | number | 1 | Loudness; 1 is as recorded |
-| `duck` | 0–1, or boolean | 0.2 when a clip has any `speech` (`[]` is none), else off | Its level while somebody talks, as a share of `volume`: 0.2 is 14 dB quieter, 0.5 is 6. `true` is 0.2, `false` is off |
-| `trimStart` | Seconds | 0 | Where in the sound to begin |
-| `fadeIn` | Seconds | 0 | Rise from silence at the start |
-| `fadeOut` | Seconds | 0 | Fall to silence at the video's end |
+| `delay` | Seconds | 0 | When it starts in the video |
+| `trimStart`, `trimEnd` | Seconds | 0, its end | Where in the sound to begin and to stop |
+| `volume` | number, or [points](#volume-over-time) | 1 | Loudness; 1 is as recorded |
+| `fadeIn` | Seconds | 0 | Rise from silence at its start |
+| `fadeOut` | Seconds | 0 | Fall to silence where it ends: at `trimEnd`, the sound's end or the video's, whichever is first. A track alone, from the video's start and without a `trimEnd`, fades at the video's end even if the sound is shorter |
+| `duck` | 0–1, or boolean | 0.2 when anything has `speech` (`[]` is none), else off | Its level while somebody talks in a clip or another track, as a share of `volume`: 0.2 is 14 dB quieter, 0.5 is 6. `true` is 0.2, `false` is off. A track with `speech` keeps its level unless told |
+| `speech` | `true`, or list of `[start, end]`, Seconds | none | When somebody talks in it, in the sound file's own time; `true` is all of it, as in a voiceover. The other tracks drop then |
 
-Set it with `layer_update`'s `{target: {scene: true}, set: {audio: …}}`; `music`, `soundtrack` or an asset id alone read as it, and `null` removes it. A change without an `asset` (`{audio: {duck: 0.3}}`) keeps the rest as it is; one with an `asset` replaces it. A sound shorter than the video ends in silence. Animated PNG and GIF have no sound; `render`'s `muted` leaves it out of video.
+Set it with `layer_update`'s `{target: {scene: true}, set: {audio: …}}`; `music`, `soundtrack` or an asset id alone read as it, and `null` removes it. With one track, a change without an `asset` (`{audio: {duck: 0.3}}`) keeps the rest as it is; one with an `asset` replaces it. Several tracks are changed by giving the whole list again. A sound shorter than the video ends in silence. Animated PNG and GIF have no sound; `render`'s `muted` leaves it out of video.
 
-To keep music under people talking, say when they talk: `speech` on each [clip](#video), in the clip file's own seconds.
+Tracks add up as they are, with no limiter: two loud ones at once can distort, so turn one down.
+
+#### Volume over time
+
+`volume`, on a track or a [clip](#video), may be up to 50 points, `[seconds, level]`, each later than the one before. The level moves in a straight line from one to the next, holds the first before it and the last after it. Fades and `duck` apply on top.
+
+```json
+{"asset": "song", "volume": [[4, 1], [5, 0.3], [9, 0.3], [10, 1]]}
+```
+
+Points are counted as `delay` is: a track's from the video's start, a clip's from the scene's, or its shot's. So they stay in place when the sound is trimmed or sped up.
+
+To keep music under people talking, say when they talk: `speech` on a voiceover track, and on each [clip](#video), in the file's own seconds.
 
 ```json
 {"type": "video", "asset": "dana", "trimStart": 10, "volume": 1.4, "speech": [[13, 17], [19.5, 24]]}
 ```
 
-The music drops over the 0.3 s before the talking starts and returns over the 0.6 s after it ends; stretches closer than that are one drop. It follows the times given, not the sound, so a game's noise behind the voice doesn't hold it down. Once it drops for one clip, a clip without `speech` counts as talking for as long as it's heard (never at `volume` 0): give it `"speech": []`, or `muted`, when nobody does. [`render`'s reply](tools.md#render) says when the music drops, and names a clip none of whose `speech` is played (times counted from the video's start, say, rather than the file's).
+Every track without `speech` of its own drops, effects too unless they have `duck: false`. It drops over the 0.3 s before the talking starts and returns over the 0.6 s after it ends; stretches closer than that are one drop. It follows the times given, not the sound, so a game's noise behind the voice doesn't hold it down. Once it drops for one clip, a clip without `speech` counts as talking for as long as it's heard (never at `volume` 0): give it `"speech": []`, or `muted`, when nobody does. A track without `speech` never counts. [`render`'s reply](tools.md#render) says when each track drops, and names a clip or track none of whose `speech` is played (times counted from the video's start, say, rather than the file's), and a track that isn't heard at all.
 
 ### Shots and transitions
 

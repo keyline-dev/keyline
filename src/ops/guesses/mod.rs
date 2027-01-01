@@ -7,8 +7,11 @@ mod css;
 pub(crate) mod dollar;
 mod filter;
 mod names;
+mod sound;
 
 use serde_json::{Map, Value, json};
+
+pub(crate) use sound::tracks;
 
 /// A layer as written, in the scene's own names and shapes; its children
 /// and `at` changes too.

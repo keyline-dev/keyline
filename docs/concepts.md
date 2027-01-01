@@ -77,7 +77,7 @@ Layers **enter** and **exit** with named effects (`fade-up`, `pop`…) and move 
 
 ### Video and shots
 
-A video clip is a layer, drawn like an image under the titles and graphics above it, trimmed, slowed or looped, and its sound carried into the video, mixed with the scene's **soundtrack** if it has one, which drops while somebody talks when the clip says when that is. A scene can be a sequence of **shots**: top-level frames that play one after another, each joined to the one before by a **transition** (fade, slide, push, wipe, zoom) that overlaps the two. Times inside a shot count from its start; layers outside the shots, such as a logo, stay on throughout.
+A video clip is a layer, drawn like an image under the titles and graphics above it, trimmed, slowed or looped, and its sound carried into the video, mixed with the scene's **soundtrack** if it has one: music, voiceover and effects, each from its own moment. Music drops while somebody talks, when the clip or the voiceover says when that is. Sounds fade and change level over time. A scene can be a sequence of **shots**: top-level frames that play one after another, each joined to the one before by a **transition** (fade, slide, push, wipe, zoom) that overlaps the two. Times inside a shot count from its start; layers outside the shots, such as a logo, stay on throughout.
 
 ## How an agent works with it
 

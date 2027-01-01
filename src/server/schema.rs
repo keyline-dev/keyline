@@ -29,7 +29,7 @@ fade|fade-up|-down|-left|-right (the way it moves)|pop|zoom-in|zoom-out|blur-in 
 distance}; animate {opacity|scale|rotate|blur|translate|skew|color|draw (stroke, 0–1)|count (text's {{n}}; \
 decimals, separator): [values] or {from,to}, delay, duration, ease, repeat (-1), yoyo, times} or a list; values may be \"random(a,b)\"; ease: GSAP names (power2.out, back.out, \
 steps(n), none); stagger (s) on frame, use or split text; split chars|words. Durations are seconds. \
-video: asset, fit, focus, crop, filter, delay, playbackRate, loop, muted, volume; in the clip's seconds: \
+video: asset, fit, focus, crop, filter, delay, playbackRate, loop, muted, volume (or [[s, level], …]), fadeIn, fadeOut; in the clip's seconds: \
 trimStart, speech [[from, to]] (talking: the music drops). \
 {type: shot, duration, transition} (top level; play in turn, with their own times): transition \
 cut|fade|slide-*|push-*|wipe-* (left|right|up|down, as it moves)|zoom or {type, duration, ease}.";
