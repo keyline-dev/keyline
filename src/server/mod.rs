@@ -5,6 +5,7 @@ mod args;
 mod cli;
 mod draw;
 mod handlers;
+mod made;
 mod render;
 mod schema;
 mod template;

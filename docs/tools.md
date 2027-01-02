@@ -130,6 +130,8 @@ instagram-portrait /…/sfc5e3bbb5b/renders/instagram-portrait-v3.jpg quality 11
 | `<size>-v<n>.at<time>s.<ext>` | A still at `time` seconds |
 | `<size>-v<n>.r<row>.<ext>` | One row of `rows` |
 
+A file is drawn again only when something it shows or how it's made has changed: after an edit for one size, the other sizes are copied from the version before, and the reply reads the same either way. A file that was edited or deleted since is drawn again too. keyline remembers this until it stops.
+
 ## scene_create
 
 | Input | Type | Default | Meaning |

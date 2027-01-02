@@ -14,11 +14,11 @@ use rmcp::service::RequestContext;
 use serde_json::Value;
 
 use super::draw::{How, draw, draw_pages};
+use super::made::{Made, key};
 use super::{PREVIEW_HEIGHT, PREVIEW_MOMENTS, PREVIEW_ROWS, RenderArgs, Server, err};
 use crate::limits::limits;
 use crate::render::{Cell, Format, contact_sheet};
 use crate::scene::{Scene, Size};
-use crate::store::write_shared;
 use crate::telemetry::{self, Coded as _, codes::ErrorCode};
 use crate::watch::{StopOnDrop, Watch};
 
@@ -176,6 +176,13 @@ impl Server {
                 let file = watch.file();
                 let (scene, how, sizes) = (Arc::clone(scene), Arc::clone(&how), sizes.clone());
                 let job = tokio::task::spawn_blocking(telemetry::carry(move || {
+                    let shown = size.as_ref().map_or(&*sizes, std::slice::from_ref);
+                    let key = key(&scene, shown, size.is_none(), &how);
+                    // Before waiting for a turn to draw.
+                    if let Some(made) = Made::find(&key) {
+                        file.reach(1.0);
+                        return Ok(made);
+                    }
                     let _turn = if moving {
                         crate::turns::moving()
                     } else {
@@ -187,7 +194,7 @@ impl Server {
                         None => draw_pages(&scene, &sizes, &how),
                     };
                     file.reach(1.0);
-                    drawn
+                    drawn.map(|drawn| Made::new(key, drawn))
                 }));
                 jobs.push_back((name, label, ext, job));
             }
@@ -196,7 +203,7 @@ impl Server {
             };
             // The first failure, in the reply's order, is the render's: files
             // before it are written, none after it.
-            let file = job
+            let made = job
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|f| f.map_err(err))
@@ -205,16 +212,14 @@ impl Server {
                 .store
                 .render_path(&a.scene_id, raw.version, &name, &ext)
                 .map_err(err)?;
-            write_shared(&path, &file.bytes)
-                .map_err(err)
-                .code(ErrorCode::DiskFailed)?;
             let _ = write!(
                 text,
                 "{label} {}{}\n{}",
                 path.display(),
-                file.note,
-                file.report
+                made.drawn.note,
+                made.drawn.report
             );
+            made.write(&path).map_err(err).code(ErrorCode::DiskFailed)?;
             files.push(path);
         }
         let drawn: Vec<Arc<Scene>> = drawn.into_iter().map(|(_, scene)| scene).collect();

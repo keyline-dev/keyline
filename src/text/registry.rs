@@ -105,6 +105,14 @@ pub fn add_fonts(files: Vec<(Vec<u8>, Option<String>)>) -> Result<()> {
     Ok(())
 }
 
+/// Changes whenever fonts are added, which may change how text is drawn.
+pub(crate) fn generation() -> u64 {
+    REGISTRY
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .generation
+}
+
 /// Font families that text can use.
 pub fn families() -> Vec<String> {
     REGISTRY
@@ -116,10 +124,7 @@ pub fn families() -> Vec<String> {
 
 /// Runs `f` with this thread's font collection, rebuilt if fonts were added.
 pub(super) fn with_fonts<R>(f: impl FnOnce(&FontCollection) -> R) -> R {
-    let generation = REGISTRY
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .generation;
+    let generation = generation();
     FONTS.with(|cell| {
         let mut cached = cell.borrow_mut();
         if cached.as_ref().is_none_or(|(g, _)| *g != generation) {

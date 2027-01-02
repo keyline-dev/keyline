@@ -25,6 +25,7 @@ pub(crate) fn wrap(p: &mut skia_safe::textlayout::Paragraph, width: f32) {
     p.layout(width + WRAP_SLACK);
 }
 
+pub(crate) use registry::generation;
 pub use registry::{add_fonts, drawn_weight, families, load_fonts, typeface};
 pub use runs::Run;
 

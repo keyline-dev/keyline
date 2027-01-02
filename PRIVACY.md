@@ -46,7 +46,7 @@ There are four kinds of record. Times are in milliseconds and leave out download
 | `frames` | Frames drawn, all files together; 0 for stills |
 | `total_ms` | The whole render |
 | `layout_ms`, `decode_ms`, `draw_ms`, `encode_ms` | Each stage, added up over all files. Files are drawn at the same time, so together these can be more than `total_ms` |
-| `renderer` | `gpu` `cpu` `mixed` |
+| `renderer` | `gpu` `cpu` `mixed`; `cpu` too when nothing had to be drawn again |
 | `cache_hits`, `cache_misses` | How many photos were already in memory, and how many weren't |
 
 **`keyline.edit.finished`**, one for each successful edit:
