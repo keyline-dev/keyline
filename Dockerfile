@@ -22,7 +22,7 @@ COPY fonts/OFL.txt /usr/share/doc/keyline-mcp/LICENSE-inter.txt
 
 LABEL org.opencontainers.image.source="https://github.com/keyline-dev/keyline" \
       org.opencontainers.image.description="Design engine for AI agents: images at every size, no Chrome, 2× fewer tokens" \
-      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Free-Trial-1.0.0" \
+      org.opencontainers.image.licenses="LicenseRef-PolyForm-Shield-1.0.0" \
       io.modelcontextprotocol.server.name="io.github.keyline-dev/keyline"
 
 # Its home is the volume, so designs in ~/keyline (/data/keyline) are kept.

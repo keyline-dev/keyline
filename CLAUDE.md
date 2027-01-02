@@ -79,12 +79,12 @@ Rust only. Stable toolchain, latest edition. Packaging and client setup files si
 
 ## License
 
-keyline is source-available, never "open source". Since 0.13.0 it comes under the user's choice of PolyForm Noncommercial 1.0.0 (`LICENSE-NONCOMMERCIAL.md`) or PolyForm Free Trial 1.0.0 (`LICENSE-FREE-TRIAL.md`); any other commercial use needs a paid license from the owner (hello@keyline.dev). `LICENSE.md` says which license applies to which version: 0.7.1 to 0.12.0 stay under FSL-1.1-ALv2, each becoming Apache-2.0 two years after its release, and 0.1.0 to 0.7.0 under PolyForm Shield 1.0.0. Keep it that way:
+keyline is source-available, never "open source". Since 0.14.0 it comes under PolyForm Shield 1.0.0 (`LICENSE-SHIELD.md`): free for any use, commercial included, except a product that competes with keyline or with one the owner provides using it (hello@keyline.dev). `LICENSE.md` says which license applies to which version: 0.13.0 and 0.13.1 stay under PolyForm Noncommercial or Free Trial 1.0.0, 0.7.1 to 0.12.0 under FSL-1.1-ALv2, each becoming Apache-2.0 two years after its release, and 0.1.0 to 0.7.0 under PolyForm Shield 1.0.0. Keep it that way:
 
-- The two PolyForm texts are word for word as polyformproject.org publishes them: never edit them. `tests/licenses.rs` checks them, and that `plugin/` holds the same three files.
-- Every download carries all three files and the third-party license files.
-- Don't add PolyForm Small Business: it would let a startup build a competitor.
-- Only add dependencies and assets under permissive licenses (MIT, Apache-2.0, BSD, OFL, …); no GPL/AGPL/copyleft, which would conflict with selling commercial licenses.
+- The PolyForm text is word for word as polyformproject.org publishes it: never edit it. `tests/licenses.rs` checks it, and that `plugin/` holds the same two files.
+- Every download carries both files and the third-party license files.
+- Marketing text says "free, at work too" and links to the license; it doesn't tell people what not to build or sell.
+- Only add dependencies and assets under permissive licenses (MIT, Apache-2.0, BSD, OFL, …); no GPL/AGPL/copyleft, which would conflict with licensing keyline on these terms.
 - Third-party assets keep their own license file next to them (e.g. `fonts/OFL.txt`).
 - Fonts or other files that may not be redistributed (e.g. Clash Display in `fonts/local/`) stay gitignored and are never committed.
 

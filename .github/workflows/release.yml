@@ -182,7 +182,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then tar=$SYSTEMROOT/System32/tar.exe; fi
           mkdir bundle
           "$tar" -xf keyline-mcp-*.mcpb -C bundle
-          ls bundle/LICENSE.md bundle/LICENSE-NONCOMMERCIAL.md bundle/LICENSE-FREE-TRIAL.md
+          ls bundle/LICENSE.md bundle/LICENSE-SHIELD.md
           init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
           reply=$(echo "$init" | bundle/server/${{ matrix.exe }} '--no-motion=${user_config.stills_only}' --folder '${user_config.folders}' --data "$RUNNER_TEMP/data" | head -n 1)
           echo "$reply"

@@ -33,4 +33,4 @@ Privacy policy: https://keyline.dev/privacy/ · Security and support: https://ke
 
 ## License
 
-keyline is source-available, and free for noncommercial use. Two licenses apply, and you pick one: [PolyForm Noncommercial 1.0.0](LICENSE-NONCOMMERCIAL.md), or [PolyForm Free Trial 1.0.0](LICENSE-FREE-TRIAL.md) to evaluate it, for a company too. Any other commercial use, including use inside a company and client work, needs a paid license: hello@keyline.dev. More: https://keyline.dev/license/
+keyline is source-available, and free under the [PolyForm Shield License 1.0.0](LICENSE-SHIELD.md): inside a company, for client work, and in products that don't compete with keyline. Questions: hello@keyline.dev. More: https://keyline.dev/license/

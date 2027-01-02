@@ -13,7 +13,7 @@
   "privacyPolicyUrl": "https://keyline.dev/privacy/",
   "termsOfServiceUrl": "https://keyline.dev/license/",
   "repository": "https://github.com/keyline-dev/keyline",
-  "license": "PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Free-Trial-1.0.0",
+  "license": "LicenseRef-PolyForm-Shield-1.0.0",
   "keywords": ["design", "images", "mcp", "rendering", "ads"],
   "mcpServers": {
     "keyline": {

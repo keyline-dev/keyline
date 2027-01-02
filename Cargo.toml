@@ -2,7 +2,7 @@
 name = "keyline-mcp"
 version = "0.13.1"
 edition = "2024"
-# A file: PolyForm Free Trial has no SPDX identifier for `license`.
+# A file: PolyForm Shield has no SPDX identifier for `license`.
 license-file = "LICENSE.md"
 description = "Design engine for AI agents: images at every size, no Chrome, 2× fewer tokens"
 

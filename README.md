@@ -2,12 +2,12 @@
 
 [![Release](https://img.shields.io/github/v/release/keyline-dev/keyline)](https://github.com/keyline-dev/keyline/releases/latest)
 [![CI](https://github.com/keyline-dev/keyline/actions/workflows/ci.yml/badge.svg)](https://github.com/keyline-dev/keyline/actions/workflows/ci.yml)
-[![License: PolyForm Noncommercial or Free Trial](https://img.shields.io/badge/license-PolyForm_Noncommercial_or_Free_Trial-blue)](LICENSE.md)
+[![License: PolyForm Shield](https://img.shields.io/badge/license-PolyForm_Shield-blue)](LICENSE.md)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.keyline--dev%2Fkeyline-blue)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.keyline-dev/keyline)
 
 **[keyline.dev](https://keyline.dev)**: examples, the benchmark, and setup for every client.
 
-**Design engine for AI agents: Canva for your agent.** keyline is a source-available MCP server, free for noncommercial use, for Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI and any MCP client. Your agent describes a social post, ad or banner once, as a small JSON scene; keyline renders it as images and video at every size, with real text in your fonts and colors, the same every run.
+**Design engine for AI agents.** keyline is a source-available MCP server, free to use at work too, for Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI and any MCP client. Your agent describes a social post, ad or banner once, as a small JSON scene; keyline renders it as images and video at every size, with real text in your fonts and colors, the same every run.
 
 **No browser, and fewer tokens.** No headless Chrome, Puppeteer or Playwright: one native Rust binary on [Skia](https://skia.org). Every edit replies with what's wrong at each size, so the agent fixes the design from measurements instead of screenshots: 2× fewer tokens than an agent driving headless Chrome, and 6× fewer than Playwright MCP ([benchmark](https://keyline.dev/benchmark/)).
 
@@ -253,27 +253,21 @@ Contributions follow [CLAUDE.md](CLAUDE.md): Rust only, `cargo fmt` and `clippy 
 
 ## License
 
-keyline is source-available. From version 0.13.0 you can use it under either of two licenses, whichever fits:
-
-- **[PolyForm Noncommercial 1.0.0](LICENSE-NONCOMMERCIAL.md):** free for noncommercial use, and it never expires.
-- **[PolyForm Free Trial 1.0.0](LICENSE-FREE-TRIAL.md):** free to evaluate keyline, for a company too, for less than 32 days in a row.
-
-**Any other commercial use needs a paid license: write to [hello@keyline.dev](mailto:hello@keyline.dev).**
+keyline is source-available, and free under the [PolyForm Shield License 1.0.0](LICENSE-SHIELD.md) from version 0.14.0.
 
 ### Can I use it?
 
 | You want to use keyline for | Can you? |
 |---|---|
-| A personal project | Yes, free, if you don't plan to make money from it |
-| A school or a charity | Yes, free |
-| A trial at your company | Yes, free, to evaluate it for less than 32 days in a row |
-| Work inside a company | With a commercial license |
-| Client work | With a commercial license |
-| Building a product or service | With a commercial license |
+| A personal project, a school or a charity | Yes, free |
+| Work inside a company | Yes, free |
+| Client work | Yes, free |
+| A product or service of your own | Yes, free, unless it competes with keyline or with a product its author provides using keyline |
+| A product that competes | Write to [hello@keyline.dev](mailto:hello@keyline.dev) |
 
-The table is a summary; the license texts decide.
+The table is a summary; the license text decides.
 
-Versions already released keep their license. 0.7.1 to 0.12.0 stay under the Functional Source License (FSL-1.1-ALv2), and each still becomes Apache 2.0 two years after its release. 0.1.0 to 0.7.0 stay under PolyForm Shield 1.0.0. [LICENSE.md](LICENSE.md) has the details.
+Versions already released keep their license: 0.13.0 and 0.13.1 PolyForm Noncommercial or Free Trial, 0.7.1 to 0.12.0 the Functional Source License (FSL-1.1-ALv2, each becoming Apache 2.0 two years after its release), and 0.1.0 to 0.7.0 PolyForm Shield. [LICENSE.md](LICENSE.md) has the details.
 
 Contributions are welcome under the [contributor agreement](CONTRIBUTING.md#contributor-agreement): contributors assign the copyright in their changes to the author.
 
