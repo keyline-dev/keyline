@@ -12,6 +12,7 @@ use skia_safe::{
 use super::css_filter::css_filter;
 use super::{Ctx, PDF_PX, effects, image};
 use crate::layout::Rect;
+use crate::photos::{self, Made};
 use crate::scene::{Adjust, Color, Hues, Key};
 
 /// Rec. 709 luma weights, red, green, blue.
@@ -30,7 +31,21 @@ impl Ctx<'_> {
     ) -> Result<()> {
         if a.sharpen > 0.0 {
             let dots = if self.pdf { PDF_PX } else { self.px };
-            sharpen_paint(paint, a.sharpen, dots)?;
+            // A clip's frame is another image each time; a file's isn't.
+            let file = self.scene.assets.get(asset).filter(|a| a.clip.is_none());
+            sharpen_paint(paint, dots, |img, width| {
+                let made = Made::Sharpened {
+                    from: (img.width(), img.height()),
+                    width: width.to_bits(),
+                    by: a.sharpen.to_bits(),
+                };
+                let make = || sharpen(&image::at_most(img, width), a.sharpen);
+                let key = file.and_then(|a| photos::Key::new(&a.sha256, made.clone()));
+                self.ready.image(asset, made, || match &key {
+                    Some(key) => photos::shared().get(key, make),
+                    None => make(),
+                })
+            })?;
         }
         if a.halftone <= 0.0 {
             if let Some(f) = self.color_filter(a, asset)? {
@@ -63,7 +78,9 @@ impl Ctx<'_> {
             None => None,
         };
         let auto = if a.auto {
-            Levels::of(&self.asset_image(asset)?, out.as_ref())
+            let photo = self.asset_image(asset)?;
+            self.ready
+                .levels(asset, a.key.as_ref(), || Levels::of(&photo, out.as_ref()))
         } else {
             None
         };
@@ -342,7 +359,8 @@ fn filtered(img: &Image, filter: &ColorFilter) -> Option<Image> {
 /// What `auto` corrects, read from the photo: where its black and white
 /// are, how bright its middle is and its color cast. Each is held back, so
 /// a night scene stays dark and a sunset warm.
-struct Levels {
+#[derive(Clone, Copy)]
+pub(super) struct Levels {
     black: f32,
     span: f32,
     gamma: f32,
@@ -444,13 +462,18 @@ pub(super) fn sharpen(img: &Image, by: f32) -> Result<Image> {
 
 /// Sharpens the image `paint` shows, as it lands at `dots` pixels per layer
 /// px: a shader over the shrunk image would read the full-size one on the
-/// CPU, without mipmaps, and sharpen noise.
-fn sharpen_paint(paint: &mut Paint, by: f32, dots: f32) -> Result<()> {
+/// CPU, without mipmaps, and sharpen noise. `sharp` makes an image at most
+/// a width sharper.
+fn sharpen_paint(
+    paint: &mut Paint,
+    dots: f32,
+    sharp: impl FnOnce(&Image, f32) -> Result<Image>,
+) -> Result<()> {
     let Some((img, to_drawn, modes)) = paint.shader().and_then(|s| s.image()) else {
         return Ok(());
     };
     let drawn = img.width() as f32 * to_drawn.scale_x() * dots;
-    let sharp = sharpen(&image::at_most(&img, drawn), by)?;
+    let sharp = sharp(&img, drawn)?;
     let mut matrix = to_drawn;
     matrix.pre_scale(
         (

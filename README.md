@@ -141,7 +141,7 @@ Ask your agent for a design: *"Make a vote-by-mail flyer with this photo, in 108
 
 - **Your files:** each design gets a folder, `~/keyline/<name>/`, holding its scene and `renders/`; the agent adds images, video and templates in it by path (cheaper than sending their bytes) and picks up a design by name in a later session. The Claude Code plugin uses the project folder instead. Elsewhere, `--folder ~/work ~/brand` replaces `~/keyline`: designs go in the first folder, and files are read in all of them. Flags go after the command (`claude mcp add keyline -- keyline-mcp --folder ~/work`), or in `args` in a JSON config. In Docker, designs are in the `/data` volume; mount other folders and pass them.
 - **Video** needs [ffmpeg](https://ffmpeg.org) on the PATH (or `--ffmpeg <path>`); everything else, animated PNG and GIF included, works without it. The `status` tool says which ffmpeg keyline found.
-- **Options:** every setting is a flag (`--folder`, `--no-motion`, `--data`, `--fonts`, `--renderer`, `--ffmpeg`, `--encoder`); see `keyline-mcp --help` and [docs/tools.md](docs/tools.md#server-configuration).
+- **Options:** every setting is a flag (`--folder`, `--no-motion`, `--data`, `--fonts`, `--renderer`, `--ffmpeg`, `--encoder`, `--jobs`, `--photo-cache`, `--photo-cache-dir`, `--photo-cache-disk`, `--photo-cache-idle`, `--photo-cache-policy`, `--photo-cache-stats`, `--max-megapixels`, `--max-rows`, `--timeout`); see `keyline-mcp --help` and [docs/tools.md](docs/tools.md#server-configuration).
 - **Without an agent:** `keyline-mcp render scene.json --out renders/` renders every size and exits 1 on a `!` defect; in GitHub Actions, `uses: keyline-dev/keyline@v0` does it for a repo's scenes ([details](docs/tools.md#rendering-without-an-agent)).
 - **GPU on a Linux server** needs Vulkan drivers (NVIDIA's, or Mesa); without a GPU, keyline renders on the CPU.
 
@@ -238,6 +238,7 @@ cargo test                                         # unit and end-to-end tests
 UPDATE_GOLDEN=1 cargo test --test e2e              # regenerate reference PNGs (deliberately; also e2e_features, e2e_paint, …)
 cargo test --test llm_e2e -- --ignored --nocapture # a real model builds an ad; prints cost
 cargo test -- --ignored web_fonts google_fonts     # web fonts download once and stay cached (network)
+cargo test --release --test perf -- --ignored --nocapture  # time and memory with large photos
 KEYLINE_MCP_BENCH=<label> cargo test --test llm_e2e -- --ignored --nocapture       # keep the run in ../keyline-bench/reference-ad/
 KEYLINE_MCP_BENCH=<label> cargo test --test recreate_e2e -- --ignored --nocapture  # rebuild a local design from its image, scored
 ```

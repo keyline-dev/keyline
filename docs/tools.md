@@ -278,6 +278,8 @@ An image drawn with `cover` says which region of the photo is in its box, in the
 | `muted` | boolean | false | `true` leaves all sound out of `mp4` and `webm`: the soundtrack and every clip's (a clip's own `muted` leaves out one) |
 | `rows` | array of objects | | [Variants](#templates-and-variants): one render per row of token values |
 
+A call that carries a `progressToken` gets MCP progress notifications, at most one a second and none for a quick render: `progress` is the files done (a moving format's advances with its frames) and `total` the files asked for. Cancelling the call stops the drawing and ffmpeg; files already finished stay.
+
 Reply: per size, the size id, the file's path ([Output files](#output-files)) and, in parentheses, what the file holds, then its layout as drawn (as [`scene_describe` with `full`](#scene_describe), a line per layer with any defect on it, the region of each photo drawn and the largest empty band), then its [drawn-text lines](#drawn-text-lines). The layout is the agent's eyes: it judges the design from it rather than by opening the files.
 
 ```text
@@ -345,6 +347,16 @@ Every setting is a flag; each takes its value after a space or as `--flag=value`
 | `--renderer gpu\|cpu` | `gpu` | `gpu` renders on the GPU and falls back to the CPU; `cpu` always uses the CPU |
 | `--ffmpeg <path>` | `ffmpeg` on the PATH | The ffmpeg program; ffprobe is looked for next to it, else on the PATH |
 | `--encoder <name>` | `auto` | H.264 encoder: `auto` (a GPU encoder that works, else `libx264`), `software`, or an ffmpeg encoder name |
+| `--jobs <n>` | one per core | Files, video frames and previews drawn at once, by all renders together. Fewer leaves cores for other programs and lowers peak memory; ffmpeg's encoder picks its own threads |
+| `--photo-cache <MB>` | `512` | Memory for decoded images, shared by every render, preview and check, so a photo is decoded once; the least recently used go first. A 12-megapixel photo takes 15 MB for the smaller copies it's shrunk from, and 46 MB more when its pixels aren't in a file (below). One not drawn for ten minutes is let go. The GPU keeps its own copies. An image bigger than the whole cache is drawn but not kept, and `0` keeps none |
+| `--photo-cache-dir <folder>` | `photos/` in the data folder | Where the pixels of decoded images of 1 MB or more are kept in files, so a photo isn't decoded again after a restart, and every keyline process given the same folder shares one copy in memory. A 12-megapixel photo's file is 46 MB. Smaller images, such as icons and color looks, stay in memory, and so do all of them when the folder can't be written to. Only your own user can read the files |
+| `--photo-cache-disk <MB>` | `2048` | Disk for those files; past it, `--photo-cache-policy` says which are deleted. `0` keeps no files |
+| `--photo-cache-idle <days>` | `7` | Files unused for this long are deleted, by the next keyline to add a file or start using the folder |
+| `--photo-cache-policy lru\|tiny-lfu` | `lru` | `lru` deletes the files used longest ago. `tiny-lfu` deletes those used least often, new ones included, which suits a few photos used all the time among many used once |
+| `--photo-cache-stats` | off | After each tool call that used the cache, prints to standard error what it did since the start (hits, decodes, files mapped and deleted, times) and holds now. Never in a reply |
+| `--max-megapixels <n>` | `150` | The biggest canvas a size may have; an A0 poster at 300 dpi is 139. `0`: no limit |
+| `--max-rows <n>` | `1000` | The most `rows` one render may have. `0`: no limit |
+| `--timeout <s>` | `3600` | The longest one render may take; then it stops, ffmpeg with it, and the files already finished stay. `0`: no limit |
 | `-h`, `--help` | | Prints the flags |
 
 An MCP client passes them in `args`:

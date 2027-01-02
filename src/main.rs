@@ -4,7 +4,7 @@
 use anyhow::Context as _;
 use keyline_mcp::options::{HELP, Options};
 use keyline_mcp::server::{RenderFile, Server};
-use keyline_mcp::{fonts, local::AllowedDirs, store::Store, text, video};
+use keyline_mcp::{fonts, limits, local::AllowedDirs, photos, store::Store, text, turns, video};
 use rmcp::ServiceExt;
 
 #[tokio::main]
@@ -72,6 +72,14 @@ async fn main() -> anyhow::Result<()> {
         .collect();
     fonts::load_cache(&fonts_dir)?;
     text::load_fonts(&dirs)?;
+    limits::limit(o.limits);
+    if let Some(n) = o.jobs {
+        turns::limit_jobs(n);
+    }
+    o.photos
+        .dir
+        .get_or_insert_with(|| store.root().join("photos"));
+    photos::configure(o.photos);
     video::configure(video::Settings {
         ffmpeg: o.ffmpeg,
         encoder: o.encoder,
@@ -95,6 +103,7 @@ async fn main() -> anyhow::Result<()> {
             .await
             .map_err(anyhow::Error::msg)?;
         print!("{}", report.text);
+        photos::report();
         // A script or CI job fails on a broken design.
         if report.defects {
             std::process::exit(1);

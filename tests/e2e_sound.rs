@@ -14,16 +14,6 @@ use std::process::Command;
 use common::Mcp;
 use serde_json::{Value, json};
 
-/// Whether ffmpeg is here; CI must have it.
-fn have_ffmpeg() -> bool {
-    let found = Command::new("ffmpeg").arg("-version").output().is_ok();
-    assert!(
-        found || std::env::var_os("CI").is_none(),
-        "CI needs ffmpeg installed"
-    );
-    found
-}
-
 fn ffmpeg(args: &[&str], out: &Path) {
     let made = Command::new("ffmpeg")
         .args(["-v", "error", "-y"])
@@ -130,7 +120,7 @@ async fn set_audio(mcp: &Mcp, id: &str, audio: Value) -> Result<String, String> 
 
 #[tokio::test]
 async fn music_voiceover_and_effects_each_play_in_their_time() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let (mcp, dir) = studio("tracks").await;
@@ -190,7 +180,7 @@ async fn music_voiceover_and_effects_each_play_in_their_time() {
 
 #[tokio::test]
 async fn a_clips_sound_fades_and_changes_level_in_its_shots_time() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let (mcp, dir) = studio("clip-sound").await;

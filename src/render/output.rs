@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::{Result, anyhow};
 use skia_safe::{EncodedImageFormat, Image, surfaces};
 
+use super::ready::Ready;
 use super::{draw_scene, render_image};
 use crate::scene::{Scene, Size};
 
@@ -256,7 +257,7 @@ pub fn render_pdf(pages: &[(&Scene, &Size)], assets_dir: &Path, quality: u32) ->
             1.0,
             assets_dir,
             false,
-            std::collections::HashMap::new(),
+            &mut Ready::default(),
             true,
         )?;
         doc = page.end_page();

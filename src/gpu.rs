@@ -10,10 +10,13 @@
 //! allowed `unsafe`; every block says why it holds.
 #![allow(unsafe_code)]
 
-use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use anyhow::{Result, anyhow, bail};
-use skia_safe::{Canvas, EncodedImageFormat, ImageInfo, gpu};
+use anyhow::{Result, bail};
+use skia_safe::{Canvas, Image, ImageInfo, gpu};
 
 /// Which rasterizer draws final renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,14 +41,33 @@ impl std::str::FromStr for Backend {
     }
 }
 
-/// This thread's GPU: `None` until first used, then the context, or
-/// `Err` with why none could be opened (tried once per thread).
-type Slot = Option<std::result::Result<Gpu, String>>;
+/// The process's GPU. Each context keeps its own copy of every photo it
+/// draws, so there's one, and renders take turns: drawing takes it
+/// milliseconds, and the slow parts, decoding and encoding, happen before and
+/// after a turn.
+static GPU: Device = Device::new(open, Duration::from_secs(10));
 
-thread_local! {
-    // Skia GPU contexts aren't Send; tokio's blocking pool reuses threads,
-    // so each render thread opens its GPU once.
-    static GPU: RefCell<Slot> = const { RefCell::new(None) };
+/// A GPU that opens when first wanted, opens again when it's lost, and frees
+/// its memory when nothing is drawn.
+struct Device {
+    open: fn() -> Option<Gpu>,
+    /// How long what it holds may go unused before it's freed.
+    idle: Duration,
+    /// Whether the machine has one, once it's been tried.
+    found: OnceLock<bool>,
+    /// Bytes it held when its last turn ended.
+    held: AtomicUsize,
+    turn: Mutex<Turn>,
+}
+
+/// What a render holds while it's its turn.
+struct Turn {
+    /// `None` until opened, and after it was lost.
+    gpu: Option<Gpu>,
+    /// When the last turn ended.
+    used: Option<Instant>,
+    /// Whether a thread is waiting to free what goes unused.
+    sweeping: bool,
 }
 
 /// A GPU context and whatever must outlive it.
@@ -55,51 +77,177 @@ struct Gpu {
     _vulkan: vulkan::Handles,
 }
 
-/// Draws a `w`×`h` image on this thread's GPU and returns it as PNG, or
-/// `Ok(None)` when the machine has no usable GPU (callers use the CPU).
+// SAFETY: Skia's contexts must not be used by two threads at once, but may be
+// used by one after another (only OpenGL's are bound to a thread, and this is
+// Metal or Vulkan, whose objects are free-threaded). `Gpu` is only reached
+// through `Device::turn`'s mutex, and nothing that refers to the context
+// leaves `Device::render`: the surface is dropped before the lock, and the
+// image returned is in main memory.
+unsafe impl Send for Gpu {}
+
+/// Draws a `w`×`h` image on the GPU, or returns `Ok(None)` when the machine
+/// has none or it can't (callers use the CPU). `draw` runs again when the GPU
+/// was lost the first time, and holds up every other render while it runs.
 ///
 /// # Errors
-/// When the GPU is present but drawing or reading back fails.
-pub fn render_png(
+/// `draw`'s.
+pub fn render(w: i32, h: i32, draw: impl FnMut(&Canvas) -> Result<()>) -> Result<Option<Image>> {
+    GPU.render(w, h, draw)
+}
+
+/// What the GPU holds after its last turn, in bytes: mostly its own copies
+/// of the photos it drew.
+pub(crate) fn held_bytes() -> usize {
+    GPU.held.load(Ordering::Relaxed)
+}
+
+/// Whether this machine can render on the GPU (opens it).
+pub fn available() -> bool {
+    GPU.available()
+}
+
+impl Device {
+    const fn new(open: fn() -> Option<Gpu>, idle: Duration) -> Self {
+        Device {
+            open,
+            idle,
+            found: OnceLock::new(),
+            held: AtomicUsize::new(0),
+            turn: Mutex::new(Turn {
+                gpu: None,
+                used: None,
+                sweeping: false,
+            }),
+        }
+    }
+
+    fn turn(&self) -> MutexGuard<'_, Turn> {
+        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// [`available`], without waiting for a turn once it's known.
+    fn available(&self) -> bool {
+        *self.found.get_or_init(|| {
+            let gpu = pooled(self.open);
+            let found = gpu.is_some();
+            self.turn().gpu = gpu;
+            found
+        })
+    }
+
+    /// [`render`].
+    fn render(
+        &'static self,
+        w: i32,
+        h: i32,
+        mut draw: impl FnMut(&Canvas) -> Result<()>,
+    ) -> Result<Option<Image>> {
+        if !self.available() {
+            return Ok(None);
+        }
+        let mut turn = self.turn();
+        let drawn = pooled(|| {
+            // Once more on a new context when this one is lost: the GPU was
+            // reset or unplugged, or its driver updated.
+            for _ in 0..2 {
+                if turn.gpu.is_none() {
+                    turn.gpu = (self.open)();
+                }
+                let Some(gpu) = &mut turn.gpu else {
+                    return Ok(None);
+                };
+                let drawn = on_gpu(&mut gpu.context, w, h, &mut draw);
+                if !gpu.context.abandoned() {
+                    return drawn;
+                }
+                turn.gpu = None;
+            }
+            Ok(None)
+        });
+        turn.used = Some(Instant::now());
+        self.note_held(&turn);
+        if !turn.sweeping {
+            let sweep = thread::Builder::new().name("gpu-idle".into());
+            turn.sweeping = sweep.spawn(|| self.free_unused()).is_ok();
+        }
+        drawn
+    }
+
+    fn note_held(&self, turn: &Turn) {
+        let usage = turn.gpu.as_ref().map(|g| g.context.resource_cache_usage());
+        let bytes = usage.map_or(0, |u| u.resource_bytes);
+        self.held.store(bytes, Ordering::Relaxed);
+    }
+
+    /// Frees what has gone unused for `idle`, until that's everything; the
+    /// next render starts it again.
+    fn free_unused(&self) {
+        loop {
+            thread::sleep(self.idle);
+            let mut turn = self.turn();
+            let quiet = turn.used.is_none_or(|used| used.elapsed() >= self.idle);
+            if let Some(gpu) = &mut turn.gpu {
+                let age = if quiet { Duration::ZERO } else { self.idle };
+                pooled(|| {
+                    gpu.context.perform_deferred_cleanup(age, None);
+                });
+            }
+            self.note_held(&turn);
+            if quiet {
+                turn.sweeping = false;
+                return;
+            }
+        }
+    }
+}
+
+/// Runs `f`, then frees the temporary objects Metal made in it, which
+/// otherwise live until their thread ends.
+#[cfg(target_os = "macos")]
+fn pooled<T>(f: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| f())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pooled<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
+/// One try at [`render`]: `None` when the context can't, for lack of memory,
+/// a canvas wider than it takes, or because it's lost.
+fn on_gpu(
+    context: &mut gpu::DirectContext,
     w: i32,
     h: i32,
     draw: impl FnOnce(&Canvas) -> Result<()>,
-) -> Result<Option<Vec<u8>>> {
-    GPU.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let gpu =
-            slot.get_or_insert_with(|| open().ok_or_else(|| "no GPU could be opened".to_owned()));
-        let Ok(gpu) = gpu else {
-            return Ok(None);
-        };
-        let info = ImageInfo::new_n32_premul((w, h), None);
-        let mut surface = gpu::surfaces::render_target(
-            &mut gpu.context,
-            gpu::Budgeted::Yes,
-            &info,
-            None,
-            gpu::SurfaceOrigin::TopLeft,
-            None,
-            false,
-            None,
-        )
-        .ok_or_else(|| anyhow!("can't allocate a {w}×{h} GPU surface"))?;
-        draw(surface.canvas())?;
-        let png = surface
-            .image_snapshot()
-            .encode(&mut gpu.context, EncodedImageFormat::PNG, None)
-            .ok_or_else(|| anyhow!("reading the GPU render back failed"))?;
-        Ok(Some(png.as_bytes().to_vec()))
-    })
+) -> Result<Option<Image>> {
+    let Some(mut surface) = gpu::surfaces::render_target(
+        context,
+        gpu::Budgeted::Yes,
+        &ImageInfo::new_n32_premul((w, h), None),
+        None,
+        gpu::SurfaceOrigin::TopLeft,
+        None,
+        false,
+        None,
+    ) else {
+        return Ok(None);
+    };
+    draw(surface.canvas())?;
+    let image = surface
+        .image_snapshot()
+        .make_raster_image(&mut *context, None);
+    // Out of memory, Skia leaves out what didn't fit and goes on.
+    Ok(image.filter(|_| !context.oomed()))
 }
 
-/// Whether this machine can render on the GPU (opens it on this thread).
-pub fn available() -> bool {
-    GPU.with(|slot| {
-        slot.borrow_mut()
-            .get_or_insert_with(|| open().ok_or_else(|| "no GPU could be opened".to_owned()))
-            .is_ok()
-    })
+/// Lets `context` keep every photo kept decoded, a third more with its smaller
+/// copies, so none is uploaded again; at least Skia's own limit.
+fn with_room(mut context: gpu::DirectContext) -> gpu::DirectContext {
+    let photos = crate::photos::memory_bytes() / 3 * 4;
+    let limit = context.resource_cache_limit().max(photos);
+    context.set_resource_cache_limit(limit);
+    context
 }
 
 #[cfg(target_os = "macos")]
@@ -117,7 +265,7 @@ fn open() -> Option<Gpu> {
             objc2::rc::Retained::as_ptr(&queue).cast(),
         )
     };
-    let context = gpu::direct_contexts::make_metal(&backend, None)?;
+    let context = with_room(gpu::direct_contexts::make_metal(&backend, None)?);
     Some(Gpu { context })
 }
 
@@ -125,7 +273,7 @@ fn open() -> Option<Gpu> {
 fn open() -> Option<Gpu> {
     let (handles, context) = vulkan::open()?;
     Some(Gpu {
-        context,
+        context: with_room(context),
         _vulkan: handles,
     })
 }
@@ -143,7 +291,9 @@ mod vulkan {
     use skia_safe::gpu::{self, vk::GetProcOf};
 
     /// The loader, instance and device the Skia context was made from; they
-    /// must outlive it, so they live next to it for the thread's lifetime.
+    /// must outlive it, so they live next to it.
+    // ponytail: ash destroys nothing on drop, so each lost GPU leaves its
+    // instance and device behind; destroy them if GPUs are ever lost often.
     pub struct Handles {
         _entry: ash::Entry,
         _instance: ash::Instance,
@@ -238,3 +388,6 @@ mod vulkan {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;

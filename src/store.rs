@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
+use crate::edits::Edits;
 use crate::scene::Scene;
 
 /// The data directory, and the workspace folders designs live in.
@@ -17,6 +18,7 @@ pub struct Store {
     /// Folders designs are looked up in; new ones go in the first. None:
     /// scenes stay in the data directory.
     workspace: Vec<PathBuf>,
+    edits: Edits,
 }
 
 impl Store {
@@ -46,6 +48,7 @@ impl Store {
                 .with_context(|| format!("creating {}", root.join(dir).display()))?;
         }
         Ok(Store {
+            edits: Edits::new(root.join("locks")),
             root,
             workspace: Vec::new(),
         })
@@ -87,6 +90,8 @@ impl Store {
     pub fn create(&self, name: Option<&str>, scene: &Scene) -> Result<(String, Option<PathBuf>)> {
         let id = name.map_or_else(|| self.new_scene_id(), str::to_owned);
         check_id(&id)?;
+        // Two creating the same name at once: one of them finds it taken.
+        let _turn = self.edits.turn(&id);
         if self.scene_path(&id)?.is_file() {
             bail!("a design named {id} exists; edit it by that id, or pick another name");
         }
@@ -146,6 +151,26 @@ impl Store {
             .find(|d| d.join(scene_file(id)).is_file())
     }
 
+    /// Loads scene `id`, changes it with `change` and saves it, one edit of
+    /// that design at a time, whichever process makes it. Returns what
+    /// `change` did, and the saved scene.
+    ///
+    /// # Errors
+    /// Those of [`Store::load`], `change` (nothing is saved) and
+    /// [`Store::save`], as one line each.
+    pub fn edit<T>(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Scene) -> Result<T, String>,
+    ) -> Result<(T, Scene), String> {
+        let line = |e: anyhow::Error| format!("{e:#}");
+        let _turn = self.edits.turn(id);
+        let mut scene = self.load(id).map_err(line)?;
+        let out = change(&mut scene)?;
+        self.save(id, &scene).map_err(line)?;
+        Ok((out, scene))
+    }
+
     /// Saves a scene atomically.
     ///
     /// # Errors
@@ -158,8 +183,10 @@ impl Store {
     pub fn put_asset(&self, bytes: &[u8]) -> Result<String> {
         let hash = sha256_hex(bytes);
         let path = self.assets_dir().join(&hash);
-        if !path.exists() {
-            std::fs::write(&path, bytes)?;
+        // One of another length was cut short, by a crash or a full disk.
+        let whole = |m: std::fs::Metadata| m.len() == bytes.len() as u64;
+        if !std::fs::metadata(&path).is_ok_and(whole) {
+            write_shared(&path, bytes)?;
         }
         Ok(hash)
     }
@@ -227,13 +254,41 @@ pub(crate) fn check_id(id: &str) -> Result<()> {
 /// # Errors
 /// I/O failure.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_through(&tempfile::Builder::new(), path, bytes)
+}
+
+/// [`write_atomic`] for what other programs and people open, such as renders:
+/// readable by whoever the system's defaults say, not only by its owner.
+///
+/// # Errors
+/// I/O failure.
+pub fn write_shared(path: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix has the bits"))]
+    let mut file = tempfile::Builder::new();
+    #[cfg(unix)]
+    file.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    write_through(&file, path, bytes)
+}
+
+fn write_through(temporary: &tempfile::Builder, path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path
         .parent()
         .with_context(|| format!("no folder for {}", path.display()))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    let mut tmp = temporary.tempfile_in(dir)?;
     std::io::Write::write_all(&mut tmp, bytes)?;
     tmp.persist(path)?;
     Ok(())
+}
+
+/// Opens `path`, made if it's missing, to be locked. For reading and writing:
+/// Windows locks no file opened only for appending.
+///
+/// # Errors
+/// I/O failure.
+pub(crate) fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    options.open(path)
 }
 
 /// Lower-case hex SHA-256 of `bytes`.
@@ -337,6 +392,30 @@ mod tests {
         write_atomic(&path, b"one").unwrap();
         write_atomic(&path, b"two").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        write_shared(&path, b"three").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"three");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_files_get_the_permissions_any_new_file_does() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, shared) = (dir.path().join("plain"), dir.path().join("shared"));
+        std::fs::write(&plain, b"x").unwrap();
+        write_shared(&shared, b"x").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode();
+        assert_eq!(mode(&shared), mode(&plain));
+    }
+
+    #[test]
+    fn an_asset_cut_short_is_written_again() {
+        let s = temp_store("cut");
+        let hash = s.put_asset(b"a whole photo").unwrap();
+        let path = s.assets_dir().join(&hash);
+        std::fs::write(&path, b"a who").unwrap();
+        assert_eq!(s.put_asset(b"a whole photo").unwrap(), hash);
+        assert_eq!(std::fs::read(&path).unwrap(), b"a whole photo");
     }
 }

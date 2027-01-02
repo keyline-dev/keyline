@@ -5,7 +5,7 @@
 use anyhow::{Result, anyhow};
 use skia_safe::{
     BlendMode, Canvas, Color, FilterMode, ImageInfo, Matrix, MipmapMode, Paint, Point,
-    SamplingOptions, TileMode, Vertices, surfaces, vertices::VertexMode,
+    SamplingOptions, TileMode, Vertices, surfaces, utils::new_null_canvas, vertices::VertexMode,
 };
 
 use super::paint::{sk_blend, sk_rect};
@@ -33,6 +33,10 @@ impl Ctx<'_> {
             let px = |v: f32| (v * scale).ceil().max(1.0) as i32;
             ImageInfo::new_n32_premul((px(w), px(h)), None)
         };
+
+        if self.ready.is_preparing() {
+            return self.draw_flat(&new_null_canvas(), p, root, false);
+        }
 
         let flat = info(area.width(), area.height(), scale);
         let on_gpu = if self.pdf {

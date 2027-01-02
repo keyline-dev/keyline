@@ -2,10 +2,13 @@
 //! config shows all of it in `args`.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
 use crate::gpu::Backend;
+use crate::limits::Limits;
+use crate::photos;
 
 /// What `--help` prints: every flag.
 pub const HELP: &str = "keyline-mcp: a design engine for AI agents: images and video at every size,
@@ -32,6 +35,26 @@ Options:
   --ffmpeg <path>         The ffmpeg program for video (default: ffmpeg on the PATH)
   --encoder <name>        H.264 encoder: auto (default: a working GPU encoder, else
                           libx264), software, or an ffmpeg encoder name
+  --jobs <n>              Files, video frames and previews drawn at once, by all
+                          renders together (default: one per core)
+  --photo-cache <MB>      Memory for decoded images, so a photo is decoded once
+                          for all sizes, checks and renders; the least recently
+                          used go first (default: 512; 0: keep none)
+  --photo-cache-dir <folder>
+                          Where their pixels are kept in files, for later runs
+                          and for other keyline processes given the same folder
+                          (default: photos/ in the --data folder)
+  --photo-cache-disk <MB> Disk for those files (default: 2048; 0: keep none)
+  --photo-cache-idle <days>
+                          Delete files unused for this long (default: 7)
+  --photo-cache-policy lru|tiny-lfu
+                          Which files go when the disk space is used up: the
+                          least recently used (lru, default), or the least often
+  --photo-cache-stats     Print what the cache did to standard error
+  --max-megapixels <n>    The biggest canvas a size may have (default: 150)
+  --max-rows <n>          The most rows one render may have (default: 1000)
+  --timeout <s>           The longest one render may take (default: 3600)
+                          0 turns any of these three limits off
   -h, --help              Print this help
 
 render:
@@ -74,6 +97,12 @@ pub struct Options {
     pub ffmpeg: Option<PathBuf>,
     /// `--encoder`: the H.264 encoder (default `auto`).
     pub encoder: Option<String>,
+    /// `--jobs`: things drawn at once (default: one per core).
+    pub jobs: Option<usize>,
+    /// `--max-megapixels`, `--max-rows` and `--timeout`.
+    pub limits: Limits,
+    /// The flags that start with `--photo-cache`.
+    pub photos: photos::Settings,
     /// `-h`/`--help`: print [`HELP`] and exit.
     pub help: bool,
     /// Arguments that aren't flags: a subcommand and its operands.
@@ -159,6 +188,25 @@ impl Options {
                 "--renderer" => o.renderer = value()?.parse()?,
                 "--ffmpeg" => o.ffmpeg = Some(value()?.into()),
                 "--encoder" => o.encoder = Some(value()?),
+                "--jobs" => {
+                    let n = number(flag, &value()?)?;
+                    if n == 0 {
+                        bail!("--jobs takes 1 or more; leave it out for one per core");
+                    }
+                    o.jobs = Some(n);
+                }
+                "--max-megapixels" => o.limits.megapixels = number(flag, &value()?)?,
+                "--max-rows" => o.limits.rows = number(flag, &value()?)?,
+                "--timeout" => o.limits.timeout = number(flag, &value()?)?,
+                "--photo-cache" => o.photos.memory_mb = number(flag, &value()?)?,
+                "--photo-cache-dir" => o.photos.dir = Some(value()?.into()),
+                "--photo-cache-disk" => o.photos.disk_mb = number(flag, &value()?)?,
+                "--photo-cache-idle" => {
+                    let days: u32 = number(flag, &value()?)?;
+                    o.photos.idle = Duration::from_secs(u64::from(days) * 24 * 3600);
+                }
+                "--photo-cache-policy" => o.photos.policy = value()?.parse()?,
+                "--photo-cache-stats" => o.photos.stats = true,
                 "--out" => o.out = Some(value()?.into()),
                 "--size" => o.sizes.push(value()?),
                 "--rows" => o.rows = Some(value()?.into()),
@@ -211,6 +259,19 @@ mod tests {
             "/bin/ffmpeg",
             "--encoder",
             "software",
+            "--jobs",
+            "3",
+            "--max-megapixels=20",
+            "--max-rows",
+            "0",
+            "--timeout=60",
+            "--photo-cache=64",
+            "--photo-cache-dir",
+            "/shared",
+            "--photo-cache-disk=100",
+            "--photo-cache-idle=2",
+            "--photo-cache-policy=tiny-lfu",
+            "--photo-cache-stats",
             "--folder",
             "/a",
             "--no-motion",
@@ -221,6 +282,18 @@ mod tests {
         assert_eq!(o.renderer, Backend::Cpu);
         assert_eq!(o.ffmpeg, Some("/bin/ffmpeg".into()));
         assert_eq!(o.encoder.as_deref(), Some("software"));
+        let limits = (o.limits.megapixels, o.limits.rows, o.limits.timeout);
+        assert_eq!(limits, (20, 0, 60));
+        assert_eq!(o.jobs, Some(3));
+        let photos = photos::Settings {
+            memory_mb: 64,
+            dir: Some("/shared".into()),
+            disk_mb: 100,
+            idle: Duration::from_secs(2 * 24 * 3600),
+            policy: photos::Policy::TinyLfu,
+            stats: true,
+        };
+        assert_eq!(o.photos, photos);
         assert_eq!(o.folders, [PathBuf::from("/a")]);
         assert!(o.no_motion && !o.help);
     }
@@ -265,6 +338,24 @@ mod tests {
     }
 
     #[test]
+    fn help_states_the_defaults_in_use() {
+        let p = photos::Settings::default();
+        for mb in [p.memory_mb as u64, p.disk_mb] {
+            assert!(HELP.contains(&format!("(default: {mb}; 0: keep none)")));
+        }
+        let days = p.idle.as_secs() / 24 / 3600;
+        assert!(HELP.contains(&format!("unused for this long (default: {days})")));
+        let l = Limits::default();
+        for (flag, n) in [
+            ("canvas a size may have", u64::from(l.megapixels)),
+            ("rows one render may have", l.rows as u64),
+            ("longest one render may take", l.timeout),
+        ] {
+            assert!(HELP.contains(&format!("{flag} (default: {n})")), "{flag}");
+        }
+    }
+
+    #[test]
     fn placeholders_a_client_left_unfilled_mean_unset() {
         // What Claude Desktop passed with no folder picked.
         let o = parse(&[
@@ -283,6 +374,8 @@ mod tests {
         assert!(e(&["--data"]).contains("--data needs a value"));
         assert!(e(&["--renderer", "metal"]).contains("gpu or cpu"));
         assert!(e(&["--no-motion=maybe"]).contains("true or false"));
+        assert!(e(&["--jobs=0"]).contains("--jobs takes 1 or more"));
+        assert!(e(&["--photo-cache=big"]).contains("--photo-cache takes a number, not big"));
         assert!(e(&["--time", "soon"]).contains("--time takes a number, not soon"));
     }
 }

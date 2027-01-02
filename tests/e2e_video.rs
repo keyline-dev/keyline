@@ -23,19 +23,6 @@ use common::Mcp;
 use common::golden::check_golden;
 use serde_json::{Value, json};
 
-/// Whether ffmpeg is here; CI must have it.
-fn have_ffmpeg() -> bool {
-    let found = Command::new("ffmpeg").arg("-version").output().is_ok();
-    assert!(
-        found || std::env::var_os("CI").is_none(),
-        "CI needs ffmpeg installed"
-    );
-    if !found {
-        eprintln!("skipped: no ffmpeg");
-    }
-    found
-}
-
 /// Makes `name.mkv` in `dir` from an ffmpeg `lavfi` video source, with a
 /// tone, losslessly so decoded frames don't depend on encoder versions.
 fn clip(dir: &Path, name: &str, source: &str, tone: u32) -> PathBuf {
@@ -124,7 +111,7 @@ fn scratch(name: &str) -> PathBuf {
 
 #[tokio::test]
 async fn three_clips_play_as_shots_with_titles_and_sound() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let dir = scratch("video");
@@ -216,7 +203,7 @@ async fn two_shots(name: &str) -> (Mcp, String, String) {
 
 #[tokio::test]
 async fn text_over_a_later_shots_clip_is_judged_as_the_shot_starts() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     // White on black as its shot starts; the clip's own last moment, which
@@ -228,7 +215,7 @@ async fn text_over_a_later_shots_clip_is_judged_as_the_shot_starts() {
 
 #[tokio::test]
 async fn a_video_preview_shows_each_shot() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let (mcp, id, _) = two_shots("shot-preview").await;
@@ -282,7 +269,7 @@ fn audio_seconds(file: &str) -> f32 {
 
 #[tokio::test]
 async fn a_soundtrack_plays_under_the_video_cut_to_its_length() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let dir = scratch("soundtrack");
@@ -392,7 +379,7 @@ async fn one_clip(name: &str, create: Value) -> (Mcp, String) {
 
 #[tokio::test]
 async fn a_clip_after_a_silent_shot_is_heard_from_its_shot_on() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let (mcp, id) = one_clip("late-sound", json!({"sizes": ["320x180"], "fps": 10})).await;
@@ -415,7 +402,7 @@ async fn a_clip_after_a_silent_shot_is_heard_from_its_shot_on() {
 
 #[tokio::test]
 async fn a_soundtrack_trimmed_past_its_end_is_silent_under_the_clips() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let create = json!({"sizes": ["320x180"], "duration": 1, "fps": 10});
@@ -440,7 +427,7 @@ async fn a_soundtrack_trimmed_past_its_end_is_silent_under_the_clips() {
 
 #[tokio::test]
 async fn a_size_is_heard_as_it_is_drawn() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let sizes =
@@ -468,7 +455,7 @@ async fn a_size_is_heard_as_it_is_drawn() {
 
 #[tokio::test]
 async fn the_music_drops_while_a_clip_talks_and_comes_back() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     // The clip's own tone is turned off, so only the music is measured; its
@@ -535,7 +522,7 @@ async fn render_mp4(mcp: &Mcp, id: &str, extra: Value) -> (u64, String) {
 
 #[tokio::test]
 async fn quality_and_max_kb_hold_for_video_on_every_encoder() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     for encoder in ["auto", "software"] {
@@ -604,7 +591,7 @@ async fn status_gives_the_version_and_the_ffmpeg_found() {
         "{reply}"
     );
     mcp.stop().await;
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let mcp = Mcp::start("status").await;
@@ -719,7 +706,7 @@ async fn local_paths_name_their_folders() {
 
 #[tokio::test]
 async fn a_clip_cut_short_fails_the_render_instead_of_freezing() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let dir = scratch("cut");
@@ -785,7 +772,7 @@ async fn a_clip_cut_short_fails_the_render_instead_of_freezing() {
 #[tokio::test]
 #[ignore = "writes the demo; run on demand"]
 async fn video_demo() {
-    assert!(have_ffmpeg(), "the demo needs ffmpeg");
+    assert!(common::have_ffmpeg(), "the demo needs ffmpeg");
     let dir = scratch("video-demo");
     let mcp = Mcp::start_args("video-demo", &["--folder", dir.to_str().unwrap()]).await;
     let id = build(

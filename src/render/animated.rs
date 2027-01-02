@@ -10,34 +10,37 @@ use anyhow::{Result, anyhow};
 use skia_safe::{AlphaType, ColorType, ImageInfo};
 
 use crate::scene::{Scene, Size};
+use crate::watch::Watch;
 
 /// One frame's pixels, RGBA, unpremultiplied.
 type Frame = Vec<u8>;
 
 /// Draws `size` at each of `count` moments, `1 / fps` apart, and hands each
 /// frame to `emit` in order, with the frame before it. Frames are drawn a
-/// batch at a time, one per core, and only a batch and one earlier frame
+/// batch at a time, `--jobs` of them, and only a batch and one earlier frame
 /// are ever held: a long story doesn't fill memory with every frame.
 ///
 /// # Errors
-/// A frame that fails to draw, or `emit` failing.
+/// A frame that fails to draw, `emit` failing, or `watch` stopped.
 pub fn each_frame(
     scene: &Scene,
     size: &Size,
     fps: f32,
     count: usize,
     assets_dir: &Path,
+    watch: &Watch,
     mut emit: impl FnMut(&Frame, Option<&Frame>) -> Result<()>,
 ) -> Result<()> {
-    let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let at_once = crate::turns::jobs();
     let mut prev: Option<Frame> = None;
     // Clips decode in order on this thread; frames then draw in parallel.
     let mut clips = crate::video::frame::has_video(scene)
         .then(|| crate::video::decode::Clips::new(fps, size.width.max(size.height)));
     let photos = super::image::decoded(scene, assets_dir);
-    for start in (0..count).step_by(cores) {
-        let batch = start..(start + cores).min(count);
-        let mut moments = Vec::with_capacity(cores);
+    for start in (0..count).step_by(at_once) {
+        watch.check()?;
+        let batch = start..(start + at_once).min(count);
+        let mut moments = Vec::with_capacity(at_once);
         for i in batch {
             let t = i as f32 / fps;
             let at = crate::anim::at_time(scene, t, size);
@@ -49,11 +52,12 @@ pub fn each_frame(
             moments.push((at, seeded));
         }
         let draw = |(at, seeded): (Scene, HashMap<String, skia_safe::Image>)| {
+            let _turn = crate::turns::drawing();
             rgba(&super::render_image_with(
                 &at, size, 1.0, assets_dir, false, seeded,
             )?)
         };
-        // One frame (one core) draws here: a thread per frame would only
+        // One frame (one job) draws here: a thread per frame would only
         // spread its buffers across the allocator's per-thread pools.
         let drawn: Vec<Result<Frame>> = if moments.len() == 1 {
             moments.into_iter().map(draw).collect()
@@ -72,9 +76,11 @@ pub fn each_frame(
                     .collect()
             })
         };
-        for frame in drawn {
+        for (i, frame) in (start..).zip(drawn) {
             let frame = frame?;
             emit(&frame, prev.as_ref())?;
+            // The rest, and finishing the file, is the last step.
+            watch.reach(i as f32 / count as f32);
             prev = Some(frame);
         }
     }
@@ -171,7 +177,13 @@ fn part(frame: &[u8], prev: Option<&Frame>, w: usize) -> ([usize; 4], Vec<u8>) {
 ///
 /// # Errors
 /// A scene without `duration`, missing assets, or an encoding failure.
-pub fn render_apng(scene: &Scene, size: &Size, fps: f32, assets_dir: &Path) -> Result<Vec<u8>> {
+pub fn render_apng(
+    scene: &Scene,
+    size: &Size,
+    fps: f32,
+    assets_dir: &Path,
+    watch: &Watch,
+) -> Result<Vec<u8>> {
     let (count, w, h) = animation_dims(scene, size, fps, "apng")?;
     let (pw, ph) = (u32::try_from(w)?, u32::try_from(h)?);
     let mut out = Vec::new();
@@ -184,7 +196,7 @@ pub fn render_apng(scene: &Scene, size: &Size, fps: f32, assets_dir: &Path) -> R
     let mut writer = enc.write_header()?;
     writer.set_blend_op(png::BlendOp::Source)?;
     writer.set_dispose_op(png::DisposeOp::None)?;
-    each_frame(scene, size, fps, count, assets_dir, |frame, prev| {
+    each_frame(scene, size, fps, count, assets_dir, watch, |frame, prev| {
         let ([x, y, bw, bh], pixels) = part(frame, prev, w);
         writer.reset_frame_position()?;
         writer.set_frame_dimension(u32::try_from(bw)?, u32::try_from(bh)?)?;
@@ -202,7 +214,13 @@ pub fn render_apng(scene: &Scene, size: &Size, fps: f32, assets_dir: &Path) -> R
 /// # Errors
 /// A scene without `duration`, a size over 65,535 px, missing assets, or
 /// an encoding failure.
-pub fn render_gif(scene: &Scene, size: &Size, fps: f32, assets_dir: &Path) -> Result<Vec<u8>> {
+pub fn render_gif(
+    scene: &Scene,
+    size: &Size,
+    fps: f32,
+    assets_dir: &Path,
+    watch: &Watch,
+) -> Result<Vec<u8>> {
     let (count, w, h) = animation_dims(scene, size, fps, "gif")?;
     let mut out = Vec::new();
     {
@@ -214,7 +232,7 @@ pub fn render_gif(scene: &Scene, size: &Size, fps: f32, assets_dir: &Path) -> Re
         })?;
         // GIF counts in hundredths; browsers slow anything under 2 down.
         let delay = ((100.0 / fps).round() as u16).max(2);
-        each_frame(scene, size, fps, count, assets_dir, |frame, prev| {
+        each_frame(scene, size, fps, count, assets_dir, watch, |frame, prev| {
             let ([x, y, bw, bh], mut pixels) = part(frame, prev, w);
             let mut frame = gif::Frame::from_rgba_speed(
                 u16::try_from(bw)?,

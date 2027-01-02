@@ -573,7 +573,7 @@ fn a_pdf_draws_masked_images_as_the_raster_does() {
             1.0,
             &dir,
             false,
-            HashMap::new(),
+            &mut super::ready::Ready::default(),
             pdf,
         )
         .unwrap();
