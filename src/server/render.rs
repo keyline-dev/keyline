@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use base64::Engine;
 use rmcp::model::ContentBlock;
@@ -14,15 +14,6 @@ use super::draw::{How, draw, draw_pages};
 use super::{PREVIEW_HEIGHT, PREVIEW_MOMENTS, PREVIEW_ROWS, RenderArgs, Server, err};
 use crate::render::{Cell, Format, contact_sheet};
 use crate::scene::{Scene, Size};
-
-/// Files drawn at once: one per core.
-static CORES: LazyLock<usize> =
-    LazyLock::new(|| std::thread::available_parallelism().map_or(4, std::num::NonZero::get));
-
-/// Turns for files to draw, one per core, across every render: files past
-/// that wait, since they'd only share the cores and hold their frames.
-static SIZE_TURNS: LazyLock<tokio::sync::Semaphore> =
-    LazyLock::new(|| tokio::sync::Semaphore::new(*CORES));
 
 impl Server {
     /// The tool's reply, and the files it wrote.
@@ -87,14 +78,15 @@ impl Server {
             a.format,
             Format::Apng | Format::Gif | Format::Mp4 | Format::Webm
         );
+        let jobs_at_once = crate::turns::jobs();
         // Files being drawn, or waiting for an earlier one to be written:
         // only as many as draw at once, so finished ones don't pile up in
-        // memory. A moving file draws a frame per core on its own: a row's
-        // sizes at once are plenty.
+        // memory. A moving file draws many frames at once on its own: a
+        // row's sizes at once are plenty.
         let at_once = if moving {
-            sizes.len().clamp(1, *CORES)
+            sizes.len().clamp(1, jobs_at_once)
         } else {
-            *CORES
+            jobs_at_once
         };
         let mut jobs = VecDeque::with_capacity(at_once);
         loop {
@@ -115,10 +107,11 @@ impl Server {
                 };
                 let (scene, how, sizes) = (Arc::clone(scene), Arc::clone(&how), sizes.clone());
                 let job = tokio::task::spawn_blocking(move || {
-                    // The semaphore is never closed; without a turn, draw anyway.
-                    let _turn = tokio::runtime::Handle::current()
-                        .block_on(SIZE_TURNS.acquire())
-                        .ok();
+                    let _turn = if moving {
+                        crate::turns::moving()
+                    } else {
+                        crate::turns::drawing()
+                    };
                     match &size {
                         Some(size) => draw(&scene, size, &how),
                         None => draw_pages(&scene, &sizes, &how),
@@ -200,6 +193,7 @@ impl Server {
             let assets = self.store.assets_dir();
             let time = a.time;
             let sheet = tokio::task::spawn_blocking(move || {
+                let _turn = crate::turns::drawing();
                 let rows: Vec<Vec<Cell>> = if times.is_empty() {
                     drawn
                         .iter()

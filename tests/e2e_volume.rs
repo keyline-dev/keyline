@@ -64,11 +64,17 @@ fn portable(mcp: &Mcp, reply: &str) -> (String, Vec<Vec<u8>>) {
 }
 
 #[tokio::test]
-async fn kept_photos_change_no_pixel_and_no_reply() {
+async fn memory_and_job_limits_change_no_pixel_and_no_reply() {
     let mut all = Vec::new();
-    // Keeping everything, nothing, and only one photo at a time (6.1 MB).
-    for args in [&[][..], &["--photo-cache", "0"], &["--photo-cache", "7"]] {
-        let name = format!("volume-photos-{}", args.last().unwrap_or(&"default"));
+    // Keeping everything, nothing, and only one photo at a time (6.1 MB);
+    // and drawing one thing at a time.
+    for args in [
+        &[][..],
+        &["--photo-cache", "0"],
+        &["--photo-cache", "7"],
+        &["--jobs", "1"],
+    ] {
+        let name = format!("volume-kept{}", args.concat());
         let mcp = Mcp::start_args(&name, args).await;
         let id = busy_scene(&mcp).await;
         let mut got = Vec::new();

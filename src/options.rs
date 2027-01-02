@@ -32,6 +32,8 @@ Options:
   --ffmpeg <path>         The ffmpeg program for video (default: ffmpeg on the PATH)
   --encoder <name>        H.264 encoder: auto (default: a working GPU encoder, else
                           libx264), software, or an ffmpeg encoder name
+  --jobs <n>              Files, video frames and previews drawn at once, by all
+                          renders together (default: one per core)
   --photo-cache <MB>      Memory for decoded images, so a photo is decoded once
                           for all sizes, checks and renders; the least recently
                           used go first (default: 512; 0: keep none)
@@ -77,6 +79,8 @@ pub struct Options {
     pub ffmpeg: Option<PathBuf>,
     /// `--encoder`: the H.264 encoder (default `auto`).
     pub encoder: Option<String>,
+    /// `--jobs`: things drawn at once (default: one per core).
+    pub jobs: Option<usize>,
     /// `--photo-cache`: MB of decoded images to keep (default
     /// [`crate::render::DEFAULT_PHOTO_CACHE_MB`]; 0: none).
     pub photo_cache: Option<usize>,
@@ -165,6 +169,13 @@ impl Options {
                 "--renderer" => o.renderer = value()?.parse()?,
                 "--ffmpeg" => o.ffmpeg = Some(value()?.into()),
                 "--encoder" => o.encoder = Some(value()?),
+                "--jobs" => {
+                    let n = number(flag, &value()?)?;
+                    if n == 0 {
+                        bail!("--jobs takes 1 or more; leave it out for one per core");
+                    }
+                    o.jobs = Some(n);
+                }
                 "--photo-cache" => o.photo_cache = Some(number(flag, &value()?)?),
                 "--out" => o.out = Some(value()?.into()),
                 "--size" => o.sizes.push(value()?),
@@ -218,6 +229,8 @@ mod tests {
             "/bin/ffmpeg",
             "--encoder",
             "software",
+            "--jobs",
+            "3",
             "--photo-cache=64",
             "--folder",
             "/a",
@@ -229,7 +242,7 @@ mod tests {
         assert_eq!(o.renderer, Backend::Cpu);
         assert_eq!(o.ffmpeg, Some("/bin/ffmpeg".into()));
         assert_eq!(o.encoder.as_deref(), Some("software"));
-        assert_eq!(o.photo_cache, Some(64));
+        assert_eq!((o.jobs, o.photo_cache), (Some(3), Some(64)));
         assert_eq!(o.folders, [PathBuf::from("/a")]);
         assert!(o.no_motion && !o.help);
     }
@@ -298,6 +311,7 @@ mod tests {
         assert!(e(&["--data"]).contains("--data needs a value"));
         assert!(e(&["--renderer", "metal"]).contains("gpu or cpu"));
         assert!(e(&["--no-motion=maybe"]).contains("true or false"));
+        assert!(e(&["--jobs=0"]).contains("--jobs takes 1 or more"));
         assert!(e(&["--photo-cache=big"]).contains("--photo-cache takes a number, not big"));
         assert!(e(&["--time", "soon"]).contains("--time takes a number, not soon"));
     }

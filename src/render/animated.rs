@@ -16,7 +16,7 @@ type Frame = Vec<u8>;
 
 /// Draws `size` at each of `count` moments, `1 / fps` apart, and hands each
 /// frame to `emit` in order, with the frame before it. Frames are drawn a
-/// batch at a time, one per core, and only a batch and one earlier frame
+/// batch at a time, `--jobs` of them, and only a batch and one earlier frame
 /// are ever held: a long story doesn't fill memory with every frame.
 ///
 /// # Errors
@@ -29,15 +29,15 @@ pub fn each_frame(
     assets_dir: &Path,
     mut emit: impl FnMut(&Frame, Option<&Frame>) -> Result<()>,
 ) -> Result<()> {
-    let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let at_once = crate::turns::jobs();
     let mut prev: Option<Frame> = None;
     // Clips decode in order on this thread; frames then draw in parallel.
     let mut clips = crate::video::frame::has_video(scene)
         .then(|| crate::video::decode::Clips::new(fps, size.width.max(size.height)));
     let photos = super::image::decoded(scene, assets_dir);
-    for start in (0..count).step_by(cores) {
-        let batch = start..(start + cores).min(count);
-        let mut moments = Vec::with_capacity(cores);
+    for start in (0..count).step_by(at_once) {
+        let batch = start..(start + at_once).min(count);
+        let mut moments = Vec::with_capacity(at_once);
         for i in batch {
             let t = i as f32 / fps;
             let at = crate::anim::at_time(scene, t, size);
@@ -49,11 +49,12 @@ pub fn each_frame(
             moments.push((at, seeded));
         }
         let draw = |(at, seeded): (Scene, HashMap<String, skia_safe::Image>)| {
+            let _turn = crate::turns::drawing();
             rgba(&super::render_image_with(
                 &at, size, 1.0, assets_dir, false, seeded,
             )?)
         };
-        // One frame (one core) draws here: a thread per frame would only
+        // One frame (one job) draws here: a thread per frame would only
         // spread its buffers across the allocator's per-thread pools.
         let drawn: Vec<Result<Frame>> = if moments.len() == 1 {
             moments.into_iter().map(draw).collect()
