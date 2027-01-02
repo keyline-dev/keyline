@@ -6,6 +6,7 @@ use std::io::Read as _;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
+use resvg::usvg::{self, Tree};
 use skia_safe::{
     AlphaType, ColorType, Data, FilterMode, Image, ImageInfo, Matrix, MipmapMode, Paint,
     SamplingOptions, TileMode, images,
@@ -239,9 +240,17 @@ pub(super) fn at_most(img: &Image, width: f32) -> Image {
     surface.image_snapshot()
 }
 
+fn svg_tree(bytes: &[u8]) -> Result<Tree> {
+    Ok(Tree::from_data(
+        bytes,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )?)
+}
+
 /// Reads an SVG's intrinsic size, which doubles as validation on upload.
 pub fn svg_size(bytes: &[u8]) -> Result<(f32, f32)> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())?;
+    let tree = svg_tree(bytes)?;
     let s = tree.size();
     Ok((s.width(), s.height()))
 }
@@ -253,7 +262,7 @@ pub fn raster_size(bytes: &[u8]) -> Option<(f32, f32)> {
 }
 
 pub(super) fn svg_image(bytes: &[u8], pw: u32, ph: u32) -> Result<Image> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())?;
+    let tree = svg_tree(bytes)?;
     let mut pixmap =
         resvg::tiny_skia::Pixmap::new(pw, ph).ok_or_else(|| anyhow!("bad SVG raster size"))?;
     let s = tree.size();
