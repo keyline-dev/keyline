@@ -240,11 +240,20 @@ pub(super) fn at_most(img: &Image, width: f32) -> Image {
     surface.image_snapshot()
 }
 
+/// Parses an SVG, leaving out images it links to by path: resvg would read
+/// them from anywhere on the disk, past the folders keyline may read.
+/// Images inside it, as `data:` URLs, are kept.
 fn svg_tree(bytes: &[u8]) -> Result<Tree> {
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_string: Box::new(|_, _, _| None),
+            ..Default::default()
+        },
+    };
     Ok(Tree::from_data(
         bytes,
         &usvg::Options::default(),
-        &usvg::Resolvers::default(),
+        &resolvers,
     )?)
 }
 
@@ -313,6 +322,8 @@ pub fn aim(
 
 #[cfg(test)]
 mod tests {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
     use super::*;
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -381,6 +392,38 @@ mod tests {
             ),
             (0.5, 0.0)
         );
+    }
+
+    #[test]
+    fn an_svg_shows_images_inside_it_but_no_files_it_links_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let red = r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9" fill="#f00"/></svg>"##;
+        let file = dir.path().join("red.svg");
+        std::fs::write(&file, red).unwrap();
+        let at = file.to_str().unwrap().replace('\\', "/");
+        let inline = format!("data:image/svg+xml;base64,{}", STANDARD.encode(red));
+        let shown = |body: String| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{body}</svg>"#
+            );
+            let img = svg_image(svg.as_bytes(), 9, 9).unwrap();
+            img.peek_pixels().unwrap().get_color((4, 4)).a() > 0
+        };
+        let image = |href: &str| format!(r#"<image href="{href}" width="9" height="9"/>"#);
+        let filter = |href: &str| {
+            format!(
+                r#"<filter id="f"><feImage href="{href}"/></filter><rect width="9" height="9" filter="url(#f)"/>"#
+            )
+        };
+        assert!(shown(image(&inline)) && shown(filter(&inline)));
+        assert!(!shown(image(&at)) && !shown(filter(&at)));
+        // Nor through an SVG that is inside it.
+        let nested = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{}</svg>"#,
+            image(&at)
+        );
+        let nested = format!("data:image/svg+xml;base64,{}", STANDARD.encode(nested));
+        assert!(!shown(image(&nested)));
     }
 
     #[test]

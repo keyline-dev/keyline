@@ -641,6 +641,49 @@ height='24'><rect width='24' height='24' fill='%23D0202E'/></svg>";
     mcp.stop().await;
 }
 
+#[tokio::test]
+async fn an_svg_cant_show_a_file_outside_the_folders() {
+    let mcp = Mcp::start("svg-link").await;
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret.svg");
+    std::fs::write(
+        &secret,
+        "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'>\
+<rect width='24' height='24' fill='red'/></svg>",
+    )
+    .unwrap();
+    let id = mcp
+        .ok(
+            "scene_create",
+            json!({"width": 100, "height": 100, "background": "#FFFFFF", "sizes": ["100x100"]}),
+        )
+        .await
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_owned();
+    let svg = format!(
+        "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' \
+height='24'><image href='{}' width='24' height='24'/></svg>",
+        secret.to_str().unwrap().replace('\\', "/")
+    );
+    mcp.ok(
+        "asset_add",
+        json!({"sceneId": id, "id": "link", "url": svg}),
+    )
+    .await;
+    mcp.ok(
+        "layer_add",
+        json!({"sceneId": id, "layers": [{"type": "image", "asset": "link", "width": 100, "height": 100}]}),
+    )
+    .await;
+    let rendered = mcp.ok("render", json!({"sceneId": id})).await;
+    let path = common::file_of(rendered.lines().next().unwrap()).unwrap().1;
+    let (_, px) = common::golden::rgba(&std::fs::read(path).unwrap());
+    assert_eq!(px[50 * 400 + 200..][..4], [255, 255, 255, 255]);
+    mcp.stop().await;
+}
+
 #[test]
 fn render_draws_a_scene_file_and_fails_on_a_defect() {
     let dir = std::env::temp_dir().join(format!("keyline-mcp-e2e-cli-{}", std::process::id()));
