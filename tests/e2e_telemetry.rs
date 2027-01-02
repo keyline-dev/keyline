@@ -441,6 +441,8 @@ fn rendering_a_file_is_told_too() {
         "render",
         scene.to_str().unwrap(),
         "--telemetry=show",
+        // A still needs no ffmpeg, so no failure is put on it.
+        "--ffmpeg=/no/ffmpeg",
         "--out",
     ];
     let run = |more: &[&str]| {

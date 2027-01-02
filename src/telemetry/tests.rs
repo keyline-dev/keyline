@@ -153,6 +153,17 @@ fn a_failure_keeps_its_first_code_and_reports_no_edit() {
 }
 
 #[test]
+fn an_error_gotten_over_isnt_why_a_call_fails() {
+    let all = events(Tool::Render, false, || {
+        tried(|| failed(ErrorCode::NoFfmpeg));
+        failed(ErrorCode::UnknownSize);
+        tried(|| failed(ErrorCode::NoFfmpeg));
+    });
+    let (tool, error) = (Tool::Render, ErrorCode::UnknownSize);
+    assert_eq!(all, [Event::CallFailed(CallFailed { tool, error })]);
+}
+
+#[test]
 fn an_edit_leaves_out_what_didnt_occur() {
     let all = events(Tool::LayerAdd, true, || {
         operations(3);

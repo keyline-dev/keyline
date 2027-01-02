@@ -222,6 +222,15 @@ pub(crate) fn failed(code: ErrorCode) {
     });
 }
 
+/// `f`, whose error the call gets over: a later one is why it fails.
+pub(crate) fn tried<T>(f: impl FnOnce() -> T) -> T {
+    let mut before = None;
+    note(|c| before = c.failed);
+    let out = f();
+    note(|c| c.failed = before);
+    out
+}
+
 /// Names an error's code without touching the error.
 pub(crate) trait Coded {
     /// Notes `code` if this is an error that has none yet.

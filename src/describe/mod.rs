@@ -119,14 +119,16 @@ fn check(
             // A backdrop that fails to render (e.g. an asset missing from the
             // store) only skips the contrast check; `render` reports the error.
             let backdrop = assets.and_then(|dir| {
-                // Text is read against the video under it, not an empty canvas;
-                // without ffmpeg there is no backdrop and no contrast check.
-                if crate::video::frame::has_video(scene) {
-                    let (at, frames) = crate::video::frame::still(scene, size, t, dir).ok()?;
-                    crate::render::render_image_with(&at, size, 1.0, dir, true, frames).ok()
-                } else {
-                    render_image(scene, size, 1.0, dir, true).ok()
-                }
+                telemetry::tried(|| {
+                    // Text is read against the video under it, not an empty canvas;
+                    // without ffmpeg there is no backdrop and no contrast check.
+                    if crate::video::frame::has_video(scene) {
+                        let (at, frames) = crate::video::frame::still(scene, size, t, dir).ok()?;
+                        crate::render::render_image_with(&at, size, 1.0, dir, true, frames).ok()
+                    } else {
+                        render_image(scene, size, 1.0, dir, true).ok()
+                    }
+                })
             });
             // What knockout letters show: the scene without the frames they
             // cut through.
@@ -137,7 +139,7 @@ fn check(
                 assets.and_then(|dir| {
                     let mut open = scene.clone();
                     hide(&mut open.layers, &knocked);
-                    render_image(&open, size, 1.0, dir, true).ok()
+                    telemetry::tried(|| render_image(&open, size, 1.0, dir, true)).ok()
                 })
             };
             let [st, sr, sb, sl] = size.safe;

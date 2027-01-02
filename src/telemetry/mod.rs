@@ -17,7 +17,7 @@ use std::time::Instant;
 pub use event::{CallFailed, EditFinished, Event, InputCorrected, RenderFinished, Value};
 pub(crate) use tally::{
     Coded, Stage, again, asked, cache_hit, cache_miss, carry, corrected, download, drawn_on,
-    failed, frame_drawn, hinted, layers_added, operations, recording, stage, took, warned,
+    failed, frame_drawn, hinted, layers_added, operations, recording, stage, took, tried, warned,
 };
 
 use codes::Tool;

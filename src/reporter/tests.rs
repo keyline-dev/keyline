@@ -24,7 +24,7 @@ fn batch() -> Vec<Stamped> {
 #[test]
 fn a_record_is_the_one_privacy_md_shows() {
     let page = include_str!("../../PRIVACY.md");
-    let example = page.split("```json\n").nth(1).unwrap();
+    let example = page.split("```json").nth(1).unwrap();
     let mut example: Value = serde_json::from_str(example.split("```").next().unwrap()).unwrap();
     let ms = |tenths: u64| Duration::from_micros(tenths * 100);
     let event = Event::RenderFinished(RenderFinished {

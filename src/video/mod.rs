@@ -72,7 +72,7 @@ pub fn ffmpeg() -> Result<PathBuf, String> {
 /// # Errors
 /// How to install it, when there is none.
 pub fn ffprobe() -> Result<PathBuf, String> {
-    if let Ok(f) = ffmpeg()
+    if let Ok(f) = crate::telemetry::tried(ffmpeg)
         && let Some(dir) = f.parent()
     {
         let probe = dir.join(format!("ffprobe{}", std::env::consts::EXE_SUFFIX));

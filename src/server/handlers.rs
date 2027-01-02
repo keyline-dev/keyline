@@ -55,7 +55,7 @@ impl Server {
         }
         // Said up front, so the agent doesn't plan a video it can't make;
         // looked up now, since ffmpeg can be installed while the server runs.
-        if self.motion && crate::video::ffmpeg().is_err() {
+        if self.motion && telemetry::tried(crate::video::ffmpeg).is_err() {
             let _ = write!(
                 out,
                 "\nvideo off: no ffmpeg; install it ({}) or pass --ffmpeg <path>; apng, gif work",
