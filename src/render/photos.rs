@@ -16,13 +16,17 @@ pub const DEFAULT_MB: usize = 512;
 static CAP: OnceLock<usize> = OnceLock::new();
 
 /// Every render's cache. Lives as long as the process.
-pub(super) static PHOTOS: LazyLock<Photos> =
-    LazyLock::new(|| Photos::new(*CAP.get_or_init(|| DEFAULT_MB << 20)));
+pub(super) static PHOTOS: LazyLock<Photos> = LazyLock::new(|| Photos::new(photo_cache_bytes()));
 
 /// Sets how many MB of decoded images to keep (0: none), once, at startup;
 /// calls after the first render are ignored.
 pub fn keep_photos(mb: usize) {
     let _ = CAP.set(mb.saturating_mul(1 << 20));
+}
+
+/// How many bytes of decoded images are kept.
+pub(crate) fn photo_cache_bytes() -> usize {
+    *CAP.get_or_init(|| DEFAULT_MB << 20)
 }
 
 /// What a decoded image is of: a file named by its content's hash, and the

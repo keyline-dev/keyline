@@ -91,6 +91,7 @@ pub use effects::matrix;
 pub use image::{aim, image_crop, image_scale, raster_size, svg_size};
 pub use lut::{is_cube, parse as parse_lut};
 pub use output::{Cell, Encoded, Format, contact_sheet, encode, render_pdf};
+pub(crate) use photos::photo_cache_bytes;
 pub use photos::{DEFAULT_MB as DEFAULT_PHOTO_CACHE_MB, keep_photos};
 pub use text_extras::{curve_sagitta, leader_clashes};
 
@@ -120,7 +121,7 @@ pub fn render_png_on(
 ) -> Result<Vec<u8>> {
     if backend == Backend::Gpu {
         let (w, h) = pixel_size(size, 1.0);
-        let drawn = gpu::render_png(w, h, |canvas| {
+        let drawn = gpu::render(w, h, |canvas| {
             draw_scene(
                 canvas,
                 scene,
@@ -132,8 +133,8 @@ pub fn render_png_on(
                 false,
             )
         })?;
-        if let Some(png) = drawn {
-            return Ok(png);
+        if let Some(image) = drawn {
+            return encode_png(&image);
         }
     }
     render_png(scene, size, 1.0, assets_dir)

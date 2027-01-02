@@ -10,10 +10,10 @@
 //! allowed `unsafe`; every block says why it holds.
 #![allow(unsafe_code)]
 
-use std::cell::RefCell;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use anyhow::{Result, anyhow, bail};
-use skia_safe::{Canvas, EncodedImageFormat, ImageInfo, gpu};
+use skia_safe::{Canvas, Image, ImageInfo, gpu};
 
 /// Which rasterizer draws final renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,15 +38,19 @@ impl std::str::FromStr for Backend {
     }
 }
 
-/// This thread's GPU: `None` until first used, then the context, or
-/// `Err` with why none could be opened (tried once per thread).
-type Slot = Option<std::result::Result<Gpu, String>>;
-
-thread_local! {
-    // Skia GPU contexts aren't Send; tokio's blocking pool reuses threads,
-    // so each render thread opens its GPU once.
-    static GPU: RefCell<Slot> = const { RefCell::new(None) };
-}
+/// The process's GPU, opened by the first render that wants it; `None` when
+/// none could be. Each context keeps its own copy of every photo it draws,
+/// so there's one, and renders take turns: drawing takes it milliseconds,
+/// and the slow part, encoding, happens after a turn.
+static GPU: LazyLock<Option<Mutex<Gpu>>> = LazyLock::new(|| {
+    let mut gpu = open()?;
+    // Room for every photo kept decoded, a third more with its smaller
+    // copies, so none is uploaded again; Skia's own limit otherwise.
+    let photos = crate::render::photo_cache_bytes() / 3 * 4;
+    let limit = gpu.context.resource_cache_limit().max(photos);
+    gpu.context.set_resource_cache_limit(limit);
+    Some(Mutex::new(gpu))
+});
 
 /// A GPU context and whatever must outlive it.
 struct Gpu {
@@ -55,51 +59,63 @@ struct Gpu {
     _vulkan: vulkan::Handles,
 }
 
-/// Draws a `w`×`h` image on this thread's GPU and returns it as PNG, or
-/// `Ok(None)` when the machine has no usable GPU (callers use the CPU).
+// SAFETY: Skia's contexts must not be used by two threads at once, but may be
+// used by one after another (only OpenGL's are bound to a thread, and this is
+// Metal or Vulkan, whose objects are free-threaded). `Gpu` is only reached
+// through `GPU`'s mutex, and nothing that refers to the context leaves
+// `render`: the surface is dropped before the lock, and the image returned
+// is in main memory.
+unsafe impl Send for Gpu {}
+
+/// Draws a `w`×`h` image on the GPU, or returns `Ok(None)` when the machine
+/// has no usable one (callers use the CPU).
 ///
 /// # Errors
-/// When the GPU is present but drawing or reading back fails.
-pub fn render_png(
-    w: i32,
-    h: i32,
-    draw: impl FnOnce(&Canvas) -> Result<()>,
-) -> Result<Option<Vec<u8>>> {
-    GPU.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let gpu =
-            slot.get_or_insert_with(|| open().ok_or_else(|| "no GPU could be opened".to_owned()));
-        let Ok(gpu) = gpu else {
-            return Ok(None);
-        };
-        let info = ImageInfo::new_n32_premul((w, h), None);
-        let mut surface = gpu::surfaces::render_target(
-            &mut gpu.context,
-            gpu::Budgeted::Yes,
-            &info,
-            None,
-            gpu::SurfaceOrigin::TopLeft,
-            None,
-            false,
-            None,
-        )
-        .ok_or_else(|| anyhow!("can't allocate a {w}×{h} GPU surface"))?;
-        draw(surface.canvas())?;
-        let png = surface
-            .image_snapshot()
-            .encode(&mut gpu.context, EncodedImageFormat::PNG, None)
-            .ok_or_else(|| anyhow!("reading the GPU render back failed"))?;
-        Ok(Some(png.as_bytes().to_vec()))
-    })
+/// `draw`'s, or when the GPU is present but drawing or reading back fails.
+pub fn render(w: i32, h: i32, draw: impl FnOnce(&Canvas) -> Result<()>) -> Result<Option<Image>> {
+    pooled(|| on_gpu(w, h, draw))
 }
 
-/// Whether this machine can render on the GPU (opens it on this thread).
+/// Runs `f`, then frees the temporary objects Metal made in it, which
+/// otherwise live until their thread ends.
+#[cfg(target_os = "macos")]
+fn pooled<T>(f: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| f())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pooled<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
+
+/// [`render`], its temporary objects not yet freed.
+fn on_gpu(w: i32, h: i32, draw: impl FnOnce(&Canvas) -> Result<()>) -> Result<Option<Image>> {
+    let Some(gpu) = &*GPU else {
+        return Ok(None);
+    };
+    let mut gpu = gpu.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut surface = gpu::surfaces::render_target(
+        &mut gpu.context,
+        gpu::Budgeted::Yes,
+        &ImageInfo::new_n32_premul((w, h), None),
+        None,
+        gpu::SurfaceOrigin::TopLeft,
+        None,
+        false,
+        None,
+    )
+    .ok_or_else(|| anyhow!("can't allocate a {w}×{h} GPU surface"))?;
+    draw(surface.canvas())?;
+    surface
+        .image_snapshot()
+        .make_raster_image(&mut gpu.context, None)
+        .ok_or_else(|| anyhow!("reading the GPU render back failed"))
+        .map(Some)
+}
+
+/// Whether this machine can render on the GPU (opens it).
 pub fn available() -> bool {
-    GPU.with(|slot| {
-        slot.borrow_mut()
-            .get_or_insert_with(|| open().ok_or_else(|| "no GPU could be opened".to_owned()))
-            .is_ok()
-    })
+    GPU.is_some()
 }
 
 #[cfg(target_os = "macos")]

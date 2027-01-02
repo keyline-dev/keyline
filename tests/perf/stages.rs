@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use skia_safe::{
-    Data, EncodedImageFormat, FilterMode, Image, MipmapMode, Paint, Rect, SamplingOptions, images,
+    Data, EncodedImageFormat, FilterMode, Image, MipmapMode, Paint, Rect, SamplingOptions,
 };
 
 use super::{ALONE, MP12, MP24, cube, photo};
@@ -105,41 +105,29 @@ async fn stages_of_one_size() {
     }
 }
 
-/// The GPU's share: a photo drawn for the first time (uploaded) and again.
+/// The GPU's share: a photo drawn for the first time (uploaded) and again,
+/// with the frame read back each time.
 fn gpu_stages(decode: &dyn Fn() -> Image, line: impl Fn(&str, f64)) {
     let sampling = SamplingOptions::new(FilterMode::Linear, MipmapMode::Linear);
     let (mut first, mut again) = (Vec::new(), Vec::new());
     for _ in 0..5 {
-        let photo = images::raster_from_data(
-            decode().image_info(),
-            Data::new_copy(decode().peek_pixels().unwrap().bytes().unwrap()),
-            decode().peek_pixels().unwrap().row_bytes(),
-        )
-        .unwrap();
-        let drawn = keyline_mcp::gpu::render_png(1080, 1350, |canvas| {
-            for times in [&mut first, &mut again] {
-                let start = Instant::now();
+        let photo = decode();
+        for times in [&mut first, &mut again] {
+            let start = Instant::now();
+            let drawn = keyline_mcp::gpu::render(1080, 1350, |canvas| {
                 let all = Rect::from_wh(1080.0, 1350.0);
-                canvas.draw_image_rect_with_sampling_options(
-                    &photo,
-                    None,
-                    all,
-                    sampling,
-                    &Paint::default(),
-                );
-                if let Some(mut gpu) = canvas.direct_context() {
-                    gpu.flush_submit_and_sync_cpu();
-                }
-                times.push(start.elapsed().as_secs_f64() * 1000.0);
+                let paint = Paint::default();
+                canvas.draw_image_rect_with_sampling_options(&photo, None, all, sampling, &paint);
+                Ok(())
+            });
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            if drawn.unwrap().is_none() {
+                return println!("no GPU");
             }
-            Ok(())
-        });
-        if drawn.unwrap().is_none() {
-            return println!("no GPU");
         }
     }
     first.sort_by(f64::total_cmp);
     again.sort_by(f64::total_cmp);
-    line("GPU: upload, mipmaps and draw", first[2]);
-    line("GPU: draw again, already uploaded", again[2]);
+    line("GPU: upload, draw, read back", first[2]);
+    line("GPU: again, already uploaded", again[2]);
 }
