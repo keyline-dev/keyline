@@ -98,6 +98,8 @@ fn a_restart_remembers_the_files_and_which_was_used_last() {
     assert!(has(&photos, "b"));
     draw(&lru(dir.path()), "d");
     assert!(file(dir.path(), "c").is_none() && file(dir.path(), "b").is_some());
+    // Windows may stamp a new file some 15 ms early, before "b" was used.
+    age(dir.path(), "b", HOUR);
     // A smaller cap than before is kept to at once.
     let photos = cache(dir.path(), 2, Policy::Lru);
     assert_eq!(photos.stats().evicted_full, 2);
