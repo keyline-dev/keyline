@@ -238,6 +238,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// # Errors
 /// I/O failure.
 pub fn write_shared(path: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix has the bits"))]
     let mut file = tempfile::Builder::new();
     #[cfg(unix)]
     file.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));

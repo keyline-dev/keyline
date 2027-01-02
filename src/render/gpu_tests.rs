@@ -1,8 +1,8 @@
 //! What a GPU render does outside its turn on the GPU.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::channel;
-use std::time::Duration;
+#[cfg(unix)]
+use std::{sync::mpsc::channel, time::Duration};
 
 use serde_json::{Value, json};
 
