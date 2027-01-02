@@ -12,7 +12,7 @@ use super::{ALONE, server_args};
 use crate::common::Mcp;
 
 /// A process's memory in MiB: its own now, its own at most, and files'.
-fn memory(pid: u32) -> [u64; 3] {
+pub(super) fn memory(pid: u32) -> [u64; 3] {
     let pid = pid.to_string();
     let run = |program: &str, args: &[&str]| {
         let out = Command::new(program).args(args).output().unwrap();
@@ -124,9 +124,12 @@ async fn f_real_photos() {
         mcp.ok("asset_add", json!({"sceneId": id, "id": "p", "path": here}))
             .await;
         let layer = json!({"type": "image", "asset": "p", "width": 1080, "height": 1350});
+        // Adding the layer checks it, which is the photo's first use.
+        let began = Instant::now();
         mcp.ok("layer_add", json!({"sceneId": id, "layers": [layer]}))
             .await;
-        for what in ["first use", "again", "and again"] {
+        line(&name, "first use: a check", began.elapsed(), mcp.pid);
+        for what in ["then a render", "and again"] {
             line(&name, what, draw(&mcp, &id).await, mcp.pid);
         }
         let data = mcp.shut_down().await;

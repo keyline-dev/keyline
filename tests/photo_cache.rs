@@ -201,7 +201,7 @@ mod memory {
 
     const PHOTO: (i32, i32) = (6000, 4000);
     /// Its pixels, and the smaller copies it's shrunk from, in MB.
-    const PIXELS: i64 = 6000 * 4000 * 4 >> 20;
+    const PIXELS: i64 = (6000 * 4000 * 4) >> 20;
     const SMALLER: i64 = PIXELS / 3;
 
     /// The MB of `field` in `/proc/self/<file>`.

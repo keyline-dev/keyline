@@ -176,8 +176,9 @@ impl Bench {
 
     fn report(&self, what: &str, took: Duration) {
         let peak = self.peak_kb.load(Ordering::Relaxed) / 1024;
+        let [_, own, _] = photos::memory(self.mcp.pid.unwrap());
         println!(
-            "{what:<46} {:>8.2} s   peak {peak:>6} MiB",
+            "{what:<46} {:>8.2} s   peak {peak:>6} MiB, its own {own:>6} MiB",
             took.as_secs_f64()
         );
     }

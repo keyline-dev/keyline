@@ -16,6 +16,7 @@ use moka::sync::Cache;
 
 use super::files::{FINISHED, UNFINISHED};
 use super::{Counts, Settings};
+use crate::store::lock_file;
 
 /// How old a file's time may get before another use renews it.
 const RENEW: Duration = Duration::from_secs(600);
@@ -27,7 +28,7 @@ pub(super) struct Index {
     idle: Duration,
     known: Cache<String, Known>,
     /// Files evicted and not deleted yet: another process was deleting, or
-    /// has the file mapped, which Windows refuses to delete.
+    /// has the file mapped, which Windows may refuse to delete.
     out: Arc<Mutex<Vec<String>>>,
     counts: Arc<Counts>,
 }
@@ -119,10 +120,7 @@ impl Index {
     /// Looks at the folder again and deletes what's unfinished, unused for too
     /// long, or too much, unless another process is at it.
     fn tidy(&self) {
-        let turn = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.dir.join("lock"));
+        let turn = lock_file(&self.dir.join("lock"));
         // Without locks on this disk, two may delete at once: a file is then
         // already gone for one of them.
         if let Ok(Err(TryLockError::WouldBlock)) = turn.as_ref().map(File::try_lock) {

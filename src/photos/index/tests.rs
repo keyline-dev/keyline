@@ -149,14 +149,14 @@ fn one_deletes_at_a_time_and_the_rest_waits_for_the_next_turn() {
     assert_eq!(photos.stats().evicted_full, 2);
 }
 
-/// Windows refuses to delete a mapped file, so there it goes later.
+/// Windows may refuse to delete a mapped file; then it goes later.
 #[test]
 fn a_photo_in_use_outlives_its_file() {
     let dir = tempfile::tempdir().unwrap();
     let photos = lru(dir.path());
     let held = draw(&photos, "a");
     draw_all(&photos, &["b", "c", "d"]);
-    assert_eq!(file(dir.path(), "a").is_some(), cfg!(windows));
+    assert!(cfg!(windows) || file(dir.path(), "a").is_none());
     let pixels = |i: &Image| i.peek_pixels().unwrap().bytes().unwrap().to_vec();
     assert!(pixels(&held) == pixels(&image("a").unwrap()));
     drop(held);

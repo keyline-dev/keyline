@@ -280,6 +280,17 @@ fn write_through(temporary: &tempfile::Builder, path: &Path, bytes: &[u8]) -> Re
     Ok(())
 }
 
+/// Opens `path`, made if it's missing, to be locked. For reading and writing:
+/// Windows locks no file opened only for appending.
+///
+/// # Errors
+/// I/O failure.
+pub(crate) fn lock_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    options.open(path)
+}
+
 /// Lower-case hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)

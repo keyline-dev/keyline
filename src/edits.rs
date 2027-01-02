@@ -3,11 +3,11 @@
 //! once, one would be lost. Reading a design needs no turn, since saves are
 //! atomic.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::store::sha256_hex;
+use crate::store::{lock_file, sha256_hex};
 
 /// Designs share this many locks, by name, so their files never pile up. Two
 /// that share one wait for each other's edits, a millisecond or so each.
@@ -51,9 +51,7 @@ impl Edits {
 
     fn file(&self, lock: usize) -> Option<File> {
         std::fs::create_dir_all(&self.dir).ok()?;
-        let path = self.dir.join(format!("{lock:02}"));
-        let mut options = OpenOptions::new();
-        options.create(true).append(true).open(path).ok()
+        lock_file(&self.dir.join(format!("{lock:02}"))).ok()
     }
 }
 
