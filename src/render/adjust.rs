@@ -3,7 +3,10 @@
 //! functions as one color matrix. Sharpening needs a pixel's neighbors, so it
 //! redraws the image; halftones are a shader over the image's.
 
+use std::sync::LazyLock;
+
 use anyhow::{Result, anyhow};
+use moka::sync::Cache;
 use skia_safe::{
     ColorFilter, Data, FilterMode, Image, MipmapMode, Paint, RuntimeEffect, SamplingOptions,
     color_filters, runtime_effect::ChildPtr, surfaces,
@@ -17,6 +20,11 @@ use crate::scene::{Adjust, Color, Hues, Key};
 
 /// Rec. 709 luma weights, red, green, blue.
 pub(super) const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+
+/// The `auto` levels of files, by contents and key: reading them takes some
+/// 10 ms for a 24-megapixel photo, which a video would spend on every frame.
+static LEVELS: LazyLock<Cache<(photos::Key, String), Option<Levels>>> =
+    LazyLock::new(|| Cache::new(1000));
 
 impl Ctx<'_> {
     /// Applies `a` to `paint`, which shows `asset`; `k` scales px lengths
@@ -79,8 +87,20 @@ impl Ctx<'_> {
         };
         let auto = if a.auto {
             let photo = self.asset_image(asset)?;
-            self.ready
-                .levels(asset, a.key.as_ref(), || Levels::of(&photo, out.as_ref()))
+            // A clip's frame is another image each time; a file's isn't.
+            let file = self.scene.assets.get(asset).filter(|a| a.clip.is_none());
+            let file = file.and_then(|f| {
+                let key = photos::Key::new(&f.sha256, Made::Decoded)?;
+                // An SVG is read at its own size.
+                Some((key, format!("{}×{} {:?}", f.width, f.height, a.key)))
+            });
+            self.ready.levels(asset, a.key.as_ref(), || {
+                let measure = || Levels::of(&photo, out.as_ref());
+                match file {
+                    Some(file) => LEVELS.get_with(file, measure),
+                    None => measure(),
+                }
+            })
         } else {
             None
         };
@@ -370,8 +390,6 @@ pub(super) struct Levels {
 impl Levels {
     /// The levels of what `key` keeps of `img` (all of it without one), or
     /// `None` when that is next to nothing.
-    // ponytail: read again at each draw, from a 128 px copy; keep it by
-    // asset if animations with `auto` photos get slow.
     fn of(img: &Image, key: Option<&ColorFilter>) -> Option<Levels> {
         let mut small = image::at_most(img, 128.0);
         if let Some(key) = key {

@@ -108,6 +108,19 @@ fn auto_stretches_a_flat_photo_and_leaves_a_full_one() {
 }
 
 #[test]
+fn auto_is_read_once_for_each_photo_and_key() {
+    let green = ((60, 160, 70), (150, 120, 110));
+    let auto = json!({"auto": true});
+    let keyed = json!({"auto": true, "key": "#3CA046"});
+    let first = [&auto, &keyed].map(|f| halves(green.0, green.1, f));
+    // Kept now; neither takes the other's place, nor another photo's.
+    let other = halves((90, 90, 90), (170, 170, 170), &auto);
+    let again = [&auto, &keyed].map(|f| halves(green.0, green.1, f));
+    assert_eq!(first, again);
+    assert!(first[0].1 != first[1].1 && first[0] != other, "{first:?}");
+}
+
+#[test]
 fn auto_reads_only_what_the_key_keeps() {
     // The subject comes out as it would from a photo with no backdrop.
     let screen = (60, 160, 70);
