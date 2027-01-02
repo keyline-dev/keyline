@@ -19,7 +19,6 @@ use rmcp::{
     tool, tool_handler, tool_router,
 };
 use serde_json::Value;
-use tokio::sync::Mutex;
 
 use crate::describe::{describe, facts, warnings};
 use crate::gpu::Backend;
@@ -59,9 +58,6 @@ const PREVIEW_ROWS: usize = 6;
 #[derive(Clone)]
 pub struct Server {
     store: Arc<Store>,
-    // ponytail: one lock for every scene's load, change and save, a
-    // millisecond or so (checks run after it); per-scene locks if that shows.
-    lock: Arc<Mutex<()>>,
     /// Final renders: GPU (default) or CPU.
     backend: Backend,
     /// Folders `asset_add` may read local paths from.
@@ -86,7 +82,6 @@ impl Server {
         schema::compact_all(&mut tool_router, motion, reads.dirs());
         Server {
             store: Arc::new(store),
-            lock: Arc::new(Mutex::new(())),
             backend,
             reads: Arc::new(reads),
             motion,
@@ -159,7 +154,7 @@ roughness}. Shadow: {x, y, blur, spread, color, inset}. Mask: a gradient, shape 
             Err(e) => return reply(Err(e)),
         };
         let edit = self
-            .edit(&a.scene_id, |s| {
+            .edit(&a.scene_id, move |s| {
                 ops::add_layers(
                     s,
                     ops::Shared {
@@ -203,7 +198,7 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
             .map(|k| crate::reuse::tokens::braced(k))
             .collect();
         let edit = self
-            .edit(&a.scene_id, |s| {
+            .edit(&a.scene_id, move |s| {
                 ops::update_layers(
                     s,
                     ops::Shared {

@@ -2,6 +2,7 @@
 //! adding assets, fetching fonts and locked edits.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use base64::Engine;
 use rmcp::model::ContentBlock;
@@ -88,9 +89,10 @@ impl Server {
         let (width, height, clip) = (asset.width, asset.height, asset.clip);
         let lut = asset.lut;
         let id = a.id.unwrap_or_else(|| format!("a{}", &asset.sha256[..6]));
+        let name = id.clone();
         let (_, scene) = self
-            .edit(&a.scene_id, |s| {
-                s.assets.insert(id.clone(), asset);
+            .edit(&a.scene_id, move |s| {
+                s.assets.insert(name, asset);
                 s.version += 1;
                 Ok(())
             })
@@ -272,17 +274,17 @@ impl Server {
         blocking(move || fetched + &edited(verb, &ids, &scene, &assets)).await
     }
 
-    /// Load, mutate and save a scene under the lock. Returns the saved scene.
-    pub(super) async fn edit<T>(
+    /// [`crate::store::Store::edit`], off the async threads: it may wait for
+    /// another process's edit, though never for anything being drawn.
+    pub(super) async fn edit<T: Send + 'static>(
         &self,
         scene_id: &str,
-        f: impl FnOnce(&mut Scene) -> Result<T, String>,
+        f: impl FnOnce(&mut Scene) -> Result<T, String> + Send + 'static,
     ) -> Result<(T, Scene), String> {
-        let _guard = self.lock.lock().await;
-        let mut scene = self.store.load(scene_id).map_err(err)?;
-        let out = f(&mut scene)?;
-        self.store.save(scene_id, &scene).map_err(err)?;
-        Ok((out, scene))
+        let (store, id) = (Arc::clone(&self.store), scene_id.to_owned());
+        tokio::task::spawn_blocking(move || store.edit(&id, f))
+            .await
+            .map_err(|e| e.to_string())?
     }
 }
 

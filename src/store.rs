@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
+use crate::edits::Edits;
 use crate::scene::Scene;
 
 /// The data directory, and the workspace folders designs live in.
@@ -17,6 +18,7 @@ pub struct Store {
     /// Folders designs are looked up in; new ones go in the first. None:
     /// scenes stay in the data directory.
     workspace: Vec<PathBuf>,
+    edits: Edits,
 }
 
 impl Store {
@@ -46,6 +48,7 @@ impl Store {
                 .with_context(|| format!("creating {}", root.join(dir).display()))?;
         }
         Ok(Store {
+            edits: Edits::new(root.join("locks")),
             root,
             workspace: Vec::new(),
         })
@@ -87,6 +90,8 @@ impl Store {
     pub fn create(&self, name: Option<&str>, scene: &Scene) -> Result<(String, Option<PathBuf>)> {
         let id = name.map_or_else(|| self.new_scene_id(), str::to_owned);
         check_id(&id)?;
+        // Two creating the same name at once: one of them finds it taken.
+        let _turn = self.edits.turn(&id);
         if self.scene_path(&id)?.is_file() {
             bail!("a design named {id} exists; edit it by that id, or pick another name");
         }
@@ -144,6 +149,26 @@ impl Store {
             .iter()
             .map(|w| w.join(id))
             .find(|d| d.join(scene_file(id)).is_file())
+    }
+
+    /// Loads scene `id`, changes it with `change` and saves it, one edit of
+    /// that design at a time, whichever process makes it. Returns what
+    /// `change` did, and the saved scene.
+    ///
+    /// # Errors
+    /// Those of [`Store::load`], `change` (nothing is saved) and
+    /// [`Store::save`], as one line each.
+    pub fn edit<T>(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Scene) -> Result<T, String>,
+    ) -> Result<(T, Scene), String> {
+        let line = |e: anyhow::Error| format!("{e:#}");
+        let _turn = self.edits.turn(id);
+        let mut scene = self.load(id).map_err(line)?;
+        let out = change(&mut scene)?;
+        self.save(id, &scene).map_err(line)?;
+        Ok((out, scene))
     }
 
     /// Saves a scene atomically.

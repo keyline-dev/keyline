@@ -2,6 +2,7 @@
 
 pub mod anim;
 pub mod describe;
+mod edits;
 pub mod fetch;
 pub mod fonts;
 pub mod gpu;
