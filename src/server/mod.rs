@@ -58,8 +58,8 @@ const PREVIEW_ROWS: usize = 6;
 #[derive(Clone)]
 pub struct Server {
     store: Arc<Store>,
-    // ponytail: one global lock for load-modify-save; per-scene locks if
-    // several agents ever share a server.
+    // ponytail: one lock for every scene's load, change and save, a
+    // millisecond or so (checks run after it); per-scene locks if that shows.
     lock: Arc<Mutex<()>>,
     /// Final renders: GPU (default) or CPU.
     backend: Backend,
@@ -157,8 +157,8 @@ roughness}. Shadow: {x, y, blur, spread, color, inset}. Mask: a gradient, shape 
             Ok(f) => f,
             Err(e) => return reply(Err(e)),
         };
-        reply(
-            self.edit(&a.scene_id, |s| {
+        let edit = self
+            .edit(&a.scene_id, |s| {
                 ops::add_layers(
                     s,
                     ops::Shared {
@@ -169,9 +169,8 @@ roughness}. Shadow: {x, y, blur, spread, color, inset}. Mask: a gradient, shape 
                     a.layers,
                 )
             })
-            .await
-            .map(|(ids, s)| fetched + &edited("added", &ids, &s, &self.store.assets_dir())),
-        )
+            .await;
+        reply(self.edited("added", fetched, edit).await)
     }
 
     #[tool(
@@ -202,8 +201,8 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
             .keys()
             .map(|k| crate::reuse::tokens::braced(k))
             .collect();
-        reply(
-            self.edit(&a.scene_id, |s| {
+        let edit = self
+            .edit(&a.scene_id, |s| {
                 ops::update_layers(
                     s,
                     ops::Shared {
@@ -217,9 +216,9 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
             .await
             .map(|(mut ids, s)| {
                 ids.extend(token_names);
-                fetched + &edited("changed", &ids, &s, &self.store.assets_dir())
-            }),
-        )
+                (ids, s)
+            });
+        reply(self.edited("changed", fetched, edit).await)
     }
 
     #[tool(
@@ -229,7 +228,9 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
     )]
     async fn scene_describe(&self, Parameters(a): Parameters<SceneDescribeArgs>) -> CallToolResult {
         if let Some(asset) = &a.view {
-            return match self.view_impl(&a.scene_id, asset) {
+            let (server, scene, asset) = (self.clone(), a.scene_id, asset.clone());
+            let viewed = blocking(move || server.view_impl(&scene, &asset)).await;
+            return match viewed.and_then(|r| r) {
                 Ok(content) => CallToolResult::success(content),
                 Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
             };
@@ -240,14 +241,14 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
             Ok(s) => self.scene_fonts(s).await,
             Err(_) => Ok(String::new()),
         };
-        reply(fonts.and(scene).and_then(|s| {
-            describe(
-                &s.resolved(),
-                a.size.as_deref(),
-                a.full,
-                Some(&self.store.assets_dir()),
-            )
-        }))
+        let scene = match fonts.and(scene) {
+            Ok(s) => s,
+            Err(e) => return reply(Err(e)),
+        };
+        let assets = self.store.assets_dir();
+        let described =
+            blocking(move || describe(&scene.resolved(), a.size.as_deref(), a.full, Some(&assets)));
+        reply(described.await.and_then(|r| r))
     }
 
     #[tool(
@@ -301,15 +302,17 @@ impl ServerHandler for Server {
 /// `added a,b v3 ok`, or the problems instead of `ok`, then one line of facts
 /// (smallest text, upscaled photos), so the agent never needs a
 /// `scene_describe` round trip to check an edit.
-// ponytail: checks (including a text-free backdrop render per size) run on
-// the async thread; move to spawn_blocking if edits on big photos lag.
 fn edited(verb: &str, ids: &[String], scene: &Scene, assets: &std::path::Path) -> String {
     let head = format!("{verb} {} v{}", ids.join(","), scene.version);
-    let raw = scene;
-    let scene = &*scene.resolved();
+    head + &checked(scene, assets)
+}
+
+/// ` ok`, or the problems each on a line, then [`notes`].
+fn checked(raw: &Scene, assets: &std::path::Path) -> String {
+    let scene = &*raw.resolved();
     let mut out = match warnings(scene, Some(assets)) {
-        Some(w) => format!("{head}\n{}", w.trim_end()),
-        None => format!("{head} ok"),
+        Some(w) => format!("\n{}", w.trim_end()),
+        None => " ok".to_owned(),
     };
     out.push_str(&notes(raw, scene));
     out
@@ -334,6 +337,19 @@ pub(crate) fn notes(raw: &Scene, scene: &Scene) -> String {
         out.push_str(&hint);
     }
     out
+}
+
+/// Runs `f`, work that fills a core, on the blocking pool in its turn to
+/// draw: on an async thread it would hold up whatever waits behind it.
+pub(super) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(move || {
+        let _turn = crate::turns::drawing();
+        f()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 fn reply(r: Result<String, String>) -> CallToolResult {

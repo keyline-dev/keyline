@@ -7,7 +7,7 @@ use base64::Engine;
 use rmcp::model::ContentBlock;
 use serde_json::Value;
 
-use super::{AssetAddArgs, SceneCreateArgs, Server, err};
+use super::{AssetAddArgs, SceneCreateArgs, Server, blocking, edited, err};
 use crate::fetch::{MAX_ASSET_BYTES, fetch};
 
 /// The largest local video file `asset_add` takes.
@@ -43,16 +43,9 @@ impl Server {
                 let _ = write!(out, " tokens: {}", names.join(", "));
             }
             let assets = self.store.assets_dir();
-            let resolved = scene.resolved();
-            match crate::describe::warnings(&resolved, Some(&assets)) {
-                Some(w) => {
-                    let _ = write!(out, "\n{}", w.trim_end());
-                }
-                None => out.push_str(" ok"),
-            }
-            // The facts and hints an edit's reply carries, so a loaded
-            // template (and the CLI) gets them too.
-            out.push_str(&super::notes(&scene, &resolved));
+            // The facts and hints an edit's reply carries too, so a loaded
+            // template (and the CLI) gets them.
+            out.push_str(&blocking(move || super::checked(&scene, &assets)).await?);
             for note in kept {
                 let _ = write!(out, "\n{note}");
             }
@@ -90,7 +83,8 @@ impl Server {
             }
             _ => return Err("give exactly one of url, path or base64".into()),
         };
-        let asset = self.ingest(&bytes, a.base64.is_some())?;
+        let (server, inline) = (self.clone(), a.base64.is_some());
+        let asset = blocking(move || server.ingest(&bytes, inline)).await??;
         let (width, height, clip) = (asset.width, asset.height, asset.clip);
         let lut = asset.lut;
         let id = a.id.unwrap_or_else(|| format!("a{}", &asset.sha256[..6]));
@@ -264,6 +258,18 @@ impl Server {
             }
         }
         Ok(notes)
+    }
+
+    /// The reply to an `edit`: [`edited`], after the `fetched` fonts' notes.
+    pub(super) async fn edited(
+        &self,
+        verb: &'static str,
+        fetched: String,
+        edit: Result<(Vec<String>, Scene), String>,
+    ) -> Result<String, String> {
+        let (ids, scene) = edit?;
+        let assets = self.store.assets_dir();
+        blocking(move || fetched + &edited(verb, &ids, &scene, &assets)).await
     }
 
     /// Load, mutate and save a scene under the lock. Returns the saved scene.

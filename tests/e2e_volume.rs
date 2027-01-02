@@ -237,3 +237,38 @@ async fn a_row_that_fails_keeps_the_rows_before_it() {
     assert_eq!(written, want);
     mcp.stop().await;
 }
+
+#[tokio::test]
+async fn edits_of_one_scene_at_once_all_land() {
+    let mcp = Mcp::start("volume-edits").await;
+    let sizes = json!(["400x4000"]);
+    let made = mcp.ok("scene_create", json!({"sizes": sizes})).await;
+    let id = made.split(' ').next().unwrap().to_owned();
+    let add = |i: usize| {
+        let layer =
+            json!({"id": format!("t{i}"), "type": "text", "text": "Hi", "x": 10, "y": i * 60});
+        mcp.ok("layer_add", json!({"sceneId": id, "layers": [layer]}))
+    };
+    let replies: [String; 8] = tokio::join!(
+        add(0),
+        add(1),
+        add(2),
+        add(3),
+        add(4),
+        add(5),
+        add(6),
+        add(7)
+    )
+    .into();
+    let mut versions: Vec<&str> = replies
+        .iter()
+        .map(|r| r.split(' ').nth(2).unwrap())
+        .collect();
+    versions.sort_unstable();
+    assert_eq!(versions, ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"]);
+    let all = mcp
+        .ok("scene_describe", json!({"sceneId": id, "full": true}))
+        .await;
+    assert!((0..8).all(|i| all.contains(&format!("t{i} text"))), "{all}");
+    mcp.stop().await;
+}
