@@ -103,6 +103,7 @@ async fn main() -> anyhow::Result<()> {
             .await
             .map_err(anyhow::Error::msg)?;
         print!("{}", report.text);
+        photos::report();
         // A script or CI job fails on a broken design.
         if report.defects {
             std::process::exit(1);

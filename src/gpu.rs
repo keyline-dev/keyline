@@ -10,6 +10,7 @@
 //! allowed `unsafe`; every block says why it holds.
 #![allow(unsafe_code)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -54,6 +55,8 @@ struct Device {
     idle: Duration,
     /// Whether the machine has one, once it's been tried.
     found: OnceLock<bool>,
+    /// Bytes it held when its last turn ended.
+    held: AtomicUsize,
     turn: Mutex<Turn>,
 }
 
@@ -92,6 +95,12 @@ pub fn render(w: i32, h: i32, draw: impl FnMut(&Canvas) -> Result<()>) -> Result
     GPU.render(w, h, draw)
 }
 
+/// What the GPU holds after its last turn, in bytes: mostly its own copies
+/// of the photos it drew.
+pub(crate) fn held_bytes() -> usize {
+    GPU.held.load(Ordering::Relaxed)
+}
+
 /// Whether this machine can render on the GPU (opens it).
 pub fn available() -> bool {
     GPU.available()
@@ -103,6 +112,7 @@ impl Device {
             open,
             idle,
             found: OnceLock::new(),
+            held: AtomicUsize::new(0),
             turn: Mutex::new(Turn {
                 gpu: None,
                 used: None,
@@ -155,11 +165,18 @@ impl Device {
             Ok(None)
         });
         turn.used = Some(Instant::now());
+        self.note_held(&turn);
         if !turn.sweeping {
             let sweep = thread::Builder::new().name("gpu-idle".into());
             turn.sweeping = sweep.spawn(|| self.free_unused()).is_ok();
         }
         drawn
+    }
+
+    fn note_held(&self, turn: &Turn) {
+        let usage = turn.gpu.as_ref().map(|g| g.context.resource_cache_usage());
+        let bytes = usage.map_or(0, |u| u.resource_bytes);
+        self.held.store(bytes, Ordering::Relaxed);
     }
 
     /// Frees what has gone unused for `idle`, until that's everything; the
@@ -175,6 +192,7 @@ impl Device {
                     gpu.context.perform_deferred_cleanup(age, None);
                 });
             }
+            self.note_held(&turn);
             if quiet {
                 turn.sweeping = false;
                 return;

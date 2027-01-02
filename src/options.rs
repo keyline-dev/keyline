@@ -2,6 +2,7 @@
 //! config shows all of it in `args`.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -43,6 +44,13 @@ Options:
                           Where their pixels are kept in files, for later runs
                           and for other keyline processes given the same folder
                           (default: photos/ in the --data folder)
+  --photo-cache-disk <MB> Disk for those files (default: 2048; 0: keep none)
+  --photo-cache-idle <days>
+                          Delete files unused for this long (default: 7)
+  --photo-cache-policy lru|tiny-lfu
+                          Which files go when the disk space is used up: the
+                          least recently used (lru, default), or the least often
+  --photo-cache-stats     Print what the cache did to standard error
   --max-megapixels <n>    The biggest canvas a size may have (default: 150)
   --max-rows <n>          The most rows one render may have (default: 1000)
   --timeout <s>           The longest one render may take (default: 3600)
@@ -93,7 +101,7 @@ pub struct Options {
     pub jobs: Option<usize>,
     /// `--max-megapixels`, `--max-rows` and `--timeout`.
     pub limits: Limits,
-    /// `--photo-cache` and `--photo-cache-dir`.
+    /// The flags that start with `--photo-cache`.
     pub photos: photos::Settings,
     /// `-h`/`--help`: print [`HELP`] and exit.
     pub help: bool,
@@ -192,6 +200,13 @@ impl Options {
                 "--timeout" => o.limits.timeout = number(flag, &value()?)?,
                 "--photo-cache" => o.photos.memory_mb = number(flag, &value()?)?,
                 "--photo-cache-dir" => o.photos.dir = Some(value()?.into()),
+                "--photo-cache-disk" => o.photos.disk_mb = number(flag, &value()?)?,
+                "--photo-cache-idle" => {
+                    let days: u32 = number(flag, &value()?)?;
+                    o.photos.idle = Duration::from_secs(u64::from(days) * 24 * 3600);
+                }
+                "--photo-cache-policy" => o.photos.policy = value()?.parse()?,
+                "--photo-cache-stats" => o.photos.stats = true,
                 "--out" => o.out = Some(value()?.into()),
                 "--size" => o.sizes.push(value()?),
                 "--rows" => o.rows = Some(value()?.into()),
@@ -253,6 +268,10 @@ mod tests {
             "--photo-cache=64",
             "--photo-cache-dir",
             "/shared",
+            "--photo-cache-disk=100",
+            "--photo-cache-idle=2",
+            "--photo-cache-policy=tiny-lfu",
+            "--photo-cache-stats",
             "--folder",
             "/a",
             "--no-motion",
@@ -265,8 +284,16 @@ mod tests {
         assert_eq!(o.encoder.as_deref(), Some("software"));
         let limits = (o.limits.megapixels, o.limits.rows, o.limits.timeout);
         assert_eq!(limits, (20, 0, 60));
-        assert_eq!((o.jobs, o.photos.memory_mb), (Some(3), 64));
-        assert_eq!(o.photos.dir, Some("/shared".into()));
+        assert_eq!(o.jobs, Some(3));
+        let photos = photos::Settings {
+            memory_mb: 64,
+            dir: Some("/shared".into()),
+            disk_mb: 100,
+            idle: Duration::from_secs(2 * 24 * 3600),
+            policy: photos::Policy::TinyLfu,
+            stats: true,
+        };
+        assert_eq!(o.photos, photos);
         assert_eq!(o.folders, [PathBuf::from("/a")]);
         assert!(o.no_motion && !o.help);
     }
@@ -312,8 +339,12 @@ mod tests {
 
     #[test]
     fn help_states_the_defaults_in_use() {
-        let mb = photos::Settings::default().memory_mb;
-        assert!(HELP.contains(&format!("(default: {mb}; 0: keep none)")));
+        let p = photos::Settings::default();
+        for mb in [p.memory_mb as u64, p.disk_mb] {
+            assert!(HELP.contains(&format!("(default: {mb}; 0: keep none)")));
+        }
+        let days = p.idle.as_secs() / 24 / 3600;
+        assert!(HELP.contains(&format!("unused for this long (default: {days})")));
         let l = Limits::default();
         for (flag, n) in [
             ("canvas a size may have", u64::from(l.megapixels)),

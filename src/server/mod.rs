@@ -354,7 +354,9 @@ pub(super) async fn blocking<T: Send + 'static>(
 ) -> Result<T, String> {
     tokio::task::spawn_blocking(move || {
         let _turn = crate::turns::drawing();
-        f()
+        let out = f();
+        crate::photos::report();
+        out
     })
     .await
     .map_err(|e| e.to_string())

@@ -16,6 +16,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod photos;
 mod stages;
 
 use std::path::{Path, PathBuf};
@@ -81,6 +82,17 @@ fn six_sizes() -> Value {
     ])
 }
 
+/// The flags of every server measured.
+fn server_args() -> Vec<String> {
+    let extra = std::env::var("KEYLINE_ARGS").unwrap_or_default();
+    let extra = extra.split_whitespace().map(str::to_owned);
+    ["--renderer", "gpu"]
+        .map(str::to_owned)
+        .into_iter()
+        .chain(extra)
+        .collect()
+}
+
 /// A running server, and the most memory it has held.
 struct Bench {
     mcp: Mcp,
@@ -90,11 +102,8 @@ struct Bench {
 
 impl Bench {
     async fn start(name: &str) -> Bench {
-        let extra = std::env::var("KEYLINE_ARGS").unwrap_or_default();
-        let args: Vec<&str> = ["--renderer", "gpu"]
-            .into_iter()
-            .chain(extra.split_whitespace())
-            .collect();
+        let args = server_args();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let mcp = Mcp::start_args(&format!("perf-{name}"), &args).await;
         let pid = mcp.pid.unwrap().to_string();
         let (peak_kb, done) = (

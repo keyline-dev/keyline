@@ -34,12 +34,14 @@ impl Server {
     ) -> Result<(Vec<ContentBlock>, Vec<PathBuf>), String> {
         let watch = Watch::default();
         let progress = report_progress(client, watch.file(), self.files_in(&a));
-        tokio::select! {
+        let reply = tokio::select! {
             drawn = self.render_impl(a, watch) => drawn,
             () = progress => Err("the progress reports ended".into()),
             // rmcp sends a cancelled call no reply; this only ends it.
             () = client.ct.cancelled() => Err("cancelled".into()),
-        }
+        };
+        crate::photos::report();
+        reply
     }
 
     /// How many files `a` asks for, when that can be told.

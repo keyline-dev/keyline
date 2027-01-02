@@ -26,7 +26,8 @@ fn key(name: &str) -> Key {
 
 fn files() -> (tempfile::TempDir, Files) {
     let dir = tempfile::tempdir().unwrap();
-    let files = Files::new(dir.path().join("photos"));
+    let counts = Arc::default();
+    let files = Files::new(dir.path().join("photos"), &Settings::default(), counts);
     (dir, files)
 }
 
@@ -58,7 +59,7 @@ fn a_mapped_image_has_its_pixels_in_the_file_s_own_memory() {
     let data = {
         let (_dir, files) = files();
         files.put(&key("a"), &image(None)).unwrap();
-        Data::from_filename(files.path(&key("a"))).unwrap()
+        Data::from_filename(files.dir.join(files.name(&key("a")))).unwrap()
     };
     let start = data.as_bytes().as_ptr();
     let mapped = image_of(data).unwrap();
@@ -73,7 +74,7 @@ fn a_damaged_file_is_deleted_and_made_again() {
     let (_dir, files) = files();
     let (image, key) = (image(Some(ColorSpace::new_srgb())), key("a"));
     files.put(&key, &image).unwrap();
-    let path = files.path(&key);
+    let path = files.dir.join(files.name(&key));
     let whole = std::fs::read(&path).unwrap();
     let end = whole.len();
     // Cut short, too long, and a byte changed in each part of what follows
@@ -133,7 +134,7 @@ fn what_changes_the_pixels_changes_the_name() {
         let sha = sha256_hex(name.as_bytes());
         made.clone().map(|m| Key::new(&sha, m).unwrap())
     });
-    let names: std::collections::HashSet<_> = keys.map(|k| files.path(&k)).collect();
+    let names: std::collections::HashSet<_> = keys.map(|k| files.name(&k)).collect();
     assert_eq!(names.len(), 10);
     for bad in ["", "p", "../../etc/passwd", &"A".repeat(64)] {
         assert!(Key::new(bad, Made::Decoded).is_none());
@@ -158,7 +159,9 @@ fn a_real_photo_gets_a_file() {
     let bytes = std::fs::read("tests/fixtures/photos/farmhouse.jpg").unwrap();
     let lazy = Image::from_encoded(Data::new_copy(&bytes)).unwrap();
     let photo = lazy.make_raster_image(None, None).unwrap();
-    files.write(&files.path(&key("a")), &photo).unwrap();
+    files
+        .write(&files.dir.join(files.name(&key("a"))), &photo)
+        .unwrap();
     let mapped = files.open(&key("a")).unwrap().image;
     assert!(mapped.image_info() == photo.image_info());
     assert!(pixels(&mapped) == pixels(&photo));

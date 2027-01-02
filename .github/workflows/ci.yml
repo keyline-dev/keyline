@@ -41,6 +41,8 @@ jobs:
       - run: cargo test --lib
       # Layout tests check boxes, not pixels, so they run everywhere.
       - run: cargo test --test layout
+      # Linux tells a process's own memory from files'; the rest runs anywhere.
+      - run: cargo test --test photo_cache
       # End-to-end tests compare against reference PNGs, which are per OS
       # (glyph rasterization differs by platform) and allow for anti-aliasing
       # that differs between versions of it. They exist for macOS and

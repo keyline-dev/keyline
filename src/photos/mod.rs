@@ -1,24 +1,29 @@
 //! Decoded images, shared by every render, preview, check and animation: a
 //! photo used at six sizes, or checked after each of ten edits, decodes
-//! once. Its pixels go in a file ([`files`]) that every keyline process on the
+//! once. Its pixels go in a file ([`files`], [`index`]) that every keyline process on the
 //! machine maps into memory, now and after a restart; the system decides how
 //! much of it stays there. The images in use are held here, since what Skia
 //! makes of one, its smaller copies and its copy on the GPU, lasts as long as
 //! that image does. The least recently used go first, by bytes.
 
 mod files;
+mod index;
+mod stats;
 
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
-use anyhow::{Error, Result, anyhow};
+use anyhow::{Error, Result, anyhow, bail};
 use moka::policy::EvictionPolicy;
 use moka::sync::Cache;
 use skia_safe::{Data, Image, graphics};
 
 use files::Files;
+use stats::Counts;
+pub use stats::Stats;
 
 /// How long an image may go undrawn before its memory is freed. Mapping its
 /// file again takes under a millisecond, its smaller copies about ten.
@@ -32,15 +37,60 @@ pub struct Settings {
     /// `--photo-cache-dir`: the folder of their pixel files. `None`: they
     /// stay in this process's memory.
     pub dir: Option<PathBuf>,
+    /// `--photo-cache-disk`: MB of disk for those files; 0 keeps none.
+    pub disk_mb: u64,
+    /// `--photo-cache-idle`: how long a file may go unused.
+    pub idle: Duration,
+    /// `--photo-cache-policy`: which files go when the disk space is used up.
+    pub policy: Policy,
+    /// `--photo-cache-stats`: print [`Stats`] to standard error.
+    pub stats: bool,
+}
+
+/// Which files go first when they take too much disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Policy {
+    /// The least recently used: what was added last is what's worked on.
+    #[default]
+    Lru,
+    /// The least often used, newcomers among them, so that many photos used
+    /// once don't push out the few used all the time.
+    TinyLfu,
+}
+
+impl FromStr for Policy {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "lru" => Ok(Policy::Lru),
+            "tiny-lfu" => Ok(Policy::TinyLfu),
+            other => bail!("--photo-cache-policy must be lru or tiny-lfu, not {other}"),
+        }
+    }
+}
+
+impl From<Policy> for EvictionPolicy {
+    fn from(policy: Policy) -> Self {
+        match policy {
+            Policy::Lru => EvictionPolicy::lru(),
+            Policy::TinyLfu => EvictionPolicy::tiny_lfu(),
+        }
+    }
 }
 
 impl Default for Settings {
     /// 512 MB, which holds some thirty 12-megapixel photos with pixel files,
-    /// eight without; no folder.
+    /// eight without; no folder. In one, 2 GB for a week: some forty
+    /// 12-megapixel photos, and what a finished job leaves goes by itself.
     fn default() -> Self {
         Settings {
             memory_mb: 512,
             dir: None,
+            disk_mb: 2048,
+            idle: Duration::from_secs(7 * 24 * 3600),
+            policy: Policy::default(),
+            stats: false,
         }
     }
 }
@@ -74,6 +124,24 @@ pub(crate) fn shared() -> &'static Photos {
         graphics::set_resource_cache_total_bytes_limit(room);
         Photos::new(settings(), IDLE)
     })
+}
+
+/// What the cache has done so far and holds now.
+pub fn stats() -> Stats {
+    PHOTOS.get().map_or_else(Stats::default, Photos::stats)
+}
+
+/// Prints [`stats`] to standard error when asked to (`--photo-cache-stats`)
+/// and they changed since the last time.
+pub fn report() {
+    static LAST: Mutex<Option<Stats>> = Mutex::new(None);
+    if settings().stats {
+        let now = stats();
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.replace(now) != Some(now) {
+            eprintln!("{now}");
+        }
+    }
 }
 
 /// How many bytes of decoded images are kept.
@@ -141,6 +209,7 @@ impl Held {
 pub(crate) struct Photos {
     files: Option<Files>,
     held: Cache<Key, Held>,
+    counts: Arc<Counts>,
     idle: Duration,
     /// Whether a thread is waiting to free what goes unused.
     sweeping: Arc<AtomicBool>,
@@ -148,8 +217,11 @@ pub(crate) struct Photos {
 
 impl Photos {
     fn new(settings: &Settings, idle: Duration) -> Self {
+        let counts = Arc::<Counts>::default();
+        let dir = settings.dir.clone().filter(|_| settings.disk_mb > 0);
         Photos {
-            files: settings.dir.clone().map(Files::new),
+            files: dir.map(|d| Files::new(d, settings, Arc::clone(&counts))),
+            counts,
             held: Cache::builder()
                 .max_capacity(settings.memory_mb.saturating_mul(1024) as u64)
                 .weigher(|_, held: &Held| held.kb())
@@ -177,6 +249,11 @@ impl Photos {
             // Makes room now, not at some later call.
             self.held.run_pending_tasks();
             self.sweep();
+        } else if let Ok(held) = &held {
+            self.counts.hits.add(1);
+            if let (Some(files), Some(file)) = (&self.files, &held.file) {
+                files.used(key, file);
+            }
         }
         // Whoever waited for a decode that failed shares its error.
         held.map(|held| held.image)
@@ -186,12 +263,26 @@ impl Photos {
     /// The image from its file, else from `decode`, which fills the file for
     /// next time.
     fn load(&self, key: &Key, decode: impl FnOnce() -> Result<Image>) -> Result<Held> {
+        self.counts.misses.add(1);
         if let Some(mapped) = self.files.as_ref().and_then(|f| f.open(key)) {
             return Ok(mapped);
         }
+        let started = Instant::now();
         let image = decode()?;
+        self.counts.decodes.add(1);
+        self.counts.decode_us.add_time(started.elapsed());
         let mapped = self.files.as_ref().and_then(|f| f.put(key, &image));
         Ok(mapped.unwrap_or(Held { image, file: None }))
+    }
+
+    fn stats(&self) -> Stats {
+        self.held.run_pending_tasks();
+        Stats {
+            disk_bytes: self.files.as_ref().map_or(0, Files::bytes),
+            held_bytes: self.held.weighted_size() * 1024,
+            gpu_bytes: crate::gpu::held_bytes() as u64,
+            ..self.counts.read()
+        }
     }
 
     /// Frees what goes unused, on a thread of its own that ends when nothing

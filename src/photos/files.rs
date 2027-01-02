@@ -8,11 +8,14 @@
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Context as _, Result};
 use skia_safe::{AlphaType, ColorSpace, ColorType, Data, Image, ImageInfo, images};
 
-use super::{Held, Key, Made};
+use super::index::Index;
+use super::{Counts, Held, Key, Made, Settings};
 use crate::store::sha256_hex;
 
 /// Smaller images stay in memory: a look's strip or an icon is made again
@@ -28,7 +31,10 @@ const MADE_BY: &str = concat!(
 );
 
 /// What the temporary files' names start with.
-const UNFINISHED: &str = ".unfinished-";
+pub(super) const UNFINISHED: &str = ".unfinished-";
+
+/// What the finished files' names end with.
+pub(super) const FINISHED: &str = ".pixels";
 
 /// Ends every file; a file cut short lacks it.
 const MARK: [u8; 8] = *b"keyline\n";
@@ -53,19 +59,26 @@ const ALPHAS: [AlphaType; 3] = [AlphaType::Opaque, AlphaType::Premul, AlphaType:
 /// The folder of pixel files.
 pub(super) struct Files {
     dir: PathBuf,
+    index: Index,
+    counts: Arc<Counts>,
     /// Ends each name: a short hash of [`MADE_BY`].
     made_by: String,
 }
 
 impl Files {
-    pub(super) fn new(dir: PathBuf) -> Self {
+    pub(super) fn new(dir: PathBuf, settings: &Settings, counts: Arc<Counts>) -> Self {
         let mut made_by = sha256_hex(MADE_BY.as_bytes());
         made_by.truncate(8);
-        Files { dir, made_by }
+        Files {
+            index: Index::new(dir.clone(), settings, Arc::clone(&counts)),
+            dir,
+            counts,
+            made_by,
+        }
     }
 
     /// The name of `key`'s file: all that decides its pixels.
-    fn path(&self, key: &Key) -> PathBuf {
+    fn name(&self, key: &Key) -> String {
         let made = match &key.made {
             Made::Decoded => "whole".to_owned(),
             Made::Raster(w, h) => format!("{w}x{h}"),
@@ -73,20 +86,42 @@ impl Files {
                 format!("sharp-{}x{}-{width:x}-{by:x}", from.0, from.1)
             }
         };
-        let name = format!("{}-{made}-{}.pixels", key.sha256, self.made_by);
-        self.dir.join(name)
+        format!("{}-{made}-{}{FINISHED}", key.sha256, self.made_by)
+    }
+
+    /// Notes that `key`'s image is drawn again, from memory.
+    pub(super) fn used(&self, key: &Key, file: &Data) {
+        self.index.used(&self.name(key), file.size());
+    }
+
+    /// The disk space the files take.
+    pub(super) fn bytes(&self) -> u64 {
+        self.index.bytes()
     }
 
     /// `key`'s image, its pixels mapped from its file. `None` without a
     /// whole one; a damaged file is deleted.
     pub(super) fn open(&self, key: &Key) -> Option<Held> {
-        let path = self.path(key);
+        let name = self.name(key);
+        let held = self.map(&name)?;
+        self.index.used(&name, held.file.as_ref()?.size());
+        Some(held)
+    }
+
+    fn map(&self, name: &str) -> Option<Held> {
+        let started = Instant::now();
+        let path = self.dir.join(name);
         let file = Data::from_filename(&path)?;
         let Some(image) = image_of(file.clone()) else {
             drop(file);
-            let _ = std::fs::remove_file(path);
+            if std::fs::remove_file(path).is_ok() {
+                self.counts.damaged.add(1);
+            }
+            self.index.forget(name);
             return None;
         };
+        self.counts.maps.add(1);
+        self.counts.map_us.add_time(started.elapsed());
         Some(Held {
             image,
             file: Some(file),
@@ -97,14 +132,18 @@ impl Files {
     /// `None` when it's too small to be worth a file, or can't be kept: then
     /// it's drawn from memory.
     pub(super) fn put(&self, key: &Key, image: &Image) -> Option<Held> {
-        if image.image_info().compute_min_byte_size() < SMALLEST {
+        let bytes = image.image_info().compute_min_byte_size();
+        if bytes < SMALLEST || !self.index.fits(bytes) {
             return None;
         }
-        let path = self.path(key);
+        let name = self.name(key);
         // Another process may have published it first; its file is as good,
         // and on Windows can't be replaced while it's mapped.
-        let _ = self.write(&path, image);
-        self.open(key)
+        let _ = self.write(&self.dir.join(&name), image);
+        let held = self.map(&name)?;
+        // Mapped first: even if it's deleted at once to make room, it's drawn.
+        self.index.added(&name, held.file.as_ref()?.size());
+        Some(held)
     }
 
     fn write(&self, path: &Path, image: &Image) -> Result<()> {
@@ -115,8 +154,11 @@ impl Files {
         let mut file = tempfile::Builder::new()
             .prefix(UNFINISHED)
             .tempfile_in(&self.dir)?;
+        // Held while it's written, so that no one takes it for left behind.
+        let _ = file.as_file().lock();
         file.write_all(pixels)?;
         file.write_all(&about)?;
+        let _ = file.as_file().unlock();
         let file = file.persist(path)?;
         flush_later(file);
         Ok(())
