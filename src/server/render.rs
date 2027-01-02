@@ -18,6 +18,7 @@ use super::{PREVIEW_HEIGHT, PREVIEW_MOMENTS, PREVIEW_ROWS, RenderArgs, Server, e
 use crate::limits::limits;
 use crate::render::{Cell, Format, contact_sheet};
 use crate::scene::{Scene, Size};
+use crate::store::write_shared;
 use crate::watch::{StopOnDrop, Watch};
 
 /// How often a client that asked for progress hears of it.
@@ -194,7 +195,7 @@ impl Server {
                 .store
                 .render_path(&a.scene_id, raw.version, &name, &ext)
                 .map_err(err)?;
-            std::fs::write(&path, file.bytes).map_err(|e| e.to_string())?;
+            write_shared(&path, &file.bytes).map_err(err)?;
             let _ = write!(
                 text,
                 "{label} {}{}\n{}",

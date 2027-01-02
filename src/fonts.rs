@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::store::{sha256_hex, write_atomic};
+use crate::store::{sha256_hex, write_atomic, write_shared};
 use crate::text;
 
 const CSS_API: &str = "https://fonts.googleapis.com/css2";
@@ -117,7 +117,7 @@ pub async fn ensure(family: &str, dir: &Path) -> Result<Outcome> {
             .await?
             .to_vec();
         let name = format!("{}.ttf", sha256_hex(&bytes));
-        std::fs::write(dir.join(&name), &bytes)?;
+        write_shared(&dir.join(&name), &bytes)?;
         index.insert(
             name,
             Entry {

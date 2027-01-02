@@ -158,8 +158,10 @@ impl Store {
     pub fn put_asset(&self, bytes: &[u8]) -> Result<String> {
         let hash = sha256_hex(bytes);
         let path = self.assets_dir().join(&hash);
-        if !path.exists() {
-            std::fs::write(&path, bytes)?;
+        // One of another length was cut short, by a crash or a full disk.
+        let whole = |m: std::fs::Metadata| m.len() == bytes.len() as u64;
+        if !std::fs::metadata(&path).is_ok_and(whole) {
+            write_shared(&path, bytes)?;
         }
         Ok(hash)
     }
@@ -227,10 +229,26 @@ pub(crate) fn check_id(id: &str) -> Result<()> {
 /// # Errors
 /// I/O failure.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_through(&tempfile::Builder::new(), path, bytes)
+}
+
+/// [`write_atomic`] for what other programs and people open, such as renders:
+/// readable by whoever the system's defaults say, not only by its owner.
+///
+/// # Errors
+/// I/O failure.
+pub fn write_shared(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = tempfile::Builder::new();
+    #[cfg(unix)]
+    file.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    write_through(&file, path, bytes)
+}
+
+fn write_through(temporary: &tempfile::Builder, path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path
         .parent()
         .with_context(|| format!("no folder for {}", path.display()))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    let mut tmp = temporary.tempfile_in(dir)?;
     std::io::Write::write_all(&mut tmp, bytes)?;
     tmp.persist(path)?;
     Ok(())
@@ -337,6 +355,30 @@ mod tests {
         write_atomic(&path, b"one").unwrap();
         write_atomic(&path, b"two").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        write_shared(&path, b"three").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"three");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_files_get_the_permissions_any_new_file_does() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let (plain, shared) = (dir.path().join("plain"), dir.path().join("shared"));
+        std::fs::write(&plain, b"x").unwrap();
+        write_shared(&shared, b"x").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode();
+        assert_eq!(mode(&shared), mode(&plain));
+    }
+
+    #[test]
+    fn an_asset_cut_short_is_written_again() {
+        let s = temp_store("cut");
+        let hash = s.put_asset(b"a whole photo").unwrap();
+        let path = s.assets_dir().join(&hash);
+        std::fs::write(&path, b"a who").unwrap();
+        assert_eq!(s.put_asset(b"a whole photo").unwrap(), hash);
+        assert_eq!(std::fs::read(&path).unwrap(), b"a whole photo");
     }
 }
