@@ -12,9 +12,10 @@ mod template;
 use std::sync::Arc;
 
 use rmcp::{
-    ServerHandler,
+    RoleServer, ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    service::RequestContext,
     tool, tool_handler, tool_router,
 };
 use serde_json::Value;
@@ -259,8 +260,12 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
 drawn; maxKB lowers quality to fit. preview adds a small image of all sizes.",
         annotations(title = "Render", read_only_hint = false, destructive_hint = false)
     )]
-    async fn render(&self, Parameters(a): Parameters<RenderArgs>) -> CallToolResult {
-        match self.render_impl(a).await {
+    async fn render(
+        &self,
+        Parameters(a): Parameters<RenderArgs>,
+        client: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        match self.render_for(a, &client).await {
             Ok((content, _)) => CallToolResult::success(content),
             Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
         }

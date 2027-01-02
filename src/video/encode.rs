@@ -519,7 +519,7 @@ mod tests {
             .spawn()
             .unwrap();
         let (watch, start) = (Watch::default(), std::time::Instant::now());
-        let stop = watch.clone();
+        let stop = watch.file();
         let later = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
             stop.stop();

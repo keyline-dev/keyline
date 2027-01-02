@@ -278,6 +278,8 @@ An image drawn with `cover` says which region of the photo is in its box, in the
 | `muted` | boolean | false | `true` leaves all sound out of `mp4` and `webm`: the soundtrack and every clip's (a clip's own `muted` leaves out one) |
 | `rows` | array of objects | | [Variants](#templates-and-variants): one render per row of token values |
 
+A call that carries a `progressToken` gets MCP progress notifications, at most one a second and none for a quick render: `progress` is the files done (a moving format's advances with its frames) and `total` the files asked for. Cancelling the call stops the drawing and ffmpeg; files already finished stay.
+
 Reply: per size, the size id, the file's path ([Output files](#output-files)) and, in parentheses, what the file holds, then its layout as drawn (as [`scene_describe` with `full`](#scene_describe), a line per layer with any defect on it, the region of each photo drawn and the largest empty band), then its [drawn-text lines](#drawn-text-lines). The layout is the agent's eyes: it judges the design from it rather than by opening the files.
 
 ```text

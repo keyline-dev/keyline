@@ -23,8 +23,6 @@ pub(super) struct How {
     pub(super) sound: bool,
     pub(super) backend: Backend,
     pub(super) assets: PathBuf,
-    /// Stops what's left once the render has ended.
-    pub(super) watch: Watch,
 }
 
 /// An encoded file, and what the reply says after its path.
@@ -37,7 +35,7 @@ pub(super) struct Drawn {
 }
 
 /// `size` of `scene` (resolved) as `how` asks.
-pub(super) fn draw(scene: &Scene, size: &Size, how: &How) -> anyhow::Result<Drawn> {
+pub(super) fn draw(scene: &Scene, size: &Size, how: &How, watch: &Watch) -> anyhow::Result<Drawn> {
     let (format, quality, max_kb, time) = (how.format, how.quality, how.max_kb, how.time);
     let (sound, backend, assets) = (how.sound, how.backend, how.assets.as_path());
     // A still of a moment: the scene as it is then, at this
@@ -83,7 +81,7 @@ pub(super) fn draw(scene: &Scene, size: &Size, how: &How) -> anyhow::Result<Draw
                 crate::video::encode::Container::Webm
             };
             let v = crate::video::encode::render_video(
-                &scene, size, scene.fps, assets, container, sound, quality, max_kb, &how.watch,
+                &scene, size, scene.fps, assets, container, sound, quality, max_kb, watch,
             )?;
             // The reply says how it was encoded, and when
             // even that didn't fit.
@@ -105,9 +103,9 @@ pub(super) fn draw(scene: &Scene, size: &Size, how: &How) -> anyhow::Result<Draw
             let fps = &mut used_fps;
             loop {
                 let bytes = if format == Format::Gif {
-                    render_gif(&scene, size, *fps, assets, &how.watch)?
+                    render_gif(&scene, size, *fps, assets, watch)?
                 } else {
-                    render_apng(&scene, size, *fps, assets, &how.watch)?
+                    render_apng(&scene, size, *fps, assets, watch)?
                 };
                 let over = max_kb.is_some_and(|kb| bytes.len() > kb as usize * 1024);
                 if !over {

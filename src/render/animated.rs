@@ -76,9 +76,11 @@ pub fn each_frame(
                     .collect()
             })
         };
-        for frame in drawn {
+        for (i, frame) in (start..).zip(drawn) {
             let frame = frame?;
             emit(&frame, prev.as_ref())?;
+            // The rest, and finishing the file, is the last step.
+            watch.reach(i as f32 / count as f32);
             prev = Some(frame);
         }
     }

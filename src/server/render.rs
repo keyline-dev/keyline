@@ -5,9 +5,12 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine;
-use rmcp::model::ContentBlock;
+use rmcp::RoleServer;
+use rmcp::model::{ContentBlock, ProgressNotificationParam};
+use rmcp::service::RequestContext;
 use serde_json::Value;
 
 use super::draw::{How, draw, draw_pages};
@@ -17,15 +20,46 @@ use crate::render::{Cell, Format, contact_sheet};
 use crate::scene::{Scene, Size};
 use crate::watch::{StopOnDrop, Watch};
 
+/// How often a client that asked for progress hears of it.
+const PROGRESS_EVERY: Duration = Duration::from_secs(1);
+
 impl Server {
+    /// [`Server::render_impl`] for a `client`: stopped when it cancels the
+    /// call, and telling it how far it is when it asked to know.
+    pub(super) async fn render_for(
+        &self,
+        a: RenderArgs,
+        client: &RequestContext<RoleServer>,
+    ) -> Result<(Vec<ContentBlock>, Vec<PathBuf>), String> {
+        let watch = Watch::default();
+        let progress = report_progress(client, watch.file(), self.files_in(&a));
+        tokio::select! {
+            drawn = self.render_impl(a, watch) => drawn,
+            () = progress => Err("the progress reports ended".into()),
+            // rmcp sends a cancelled call no reply; this only ends it.
+            () = client.ct.cancelled() => Err("cancelled".into()),
+        }
+    }
+
+    /// How many files `a` asks for, when that can be told.
+    fn files_in(&self, a: &RenderArgs) -> Option<usize> {
+        let sizes = match &a.sizes {
+            _ if a.pages => 1,
+            Some(ids) => ids.len(),
+            None => self.store.load(&a.scene_id).ok()?.sizes.len(),
+        };
+        Some(sizes * a.rows.len().max(1))
+    }
+
     /// The tool's reply, and the files it wrote.
     pub(super) async fn render_impl(
         &self,
         a: RenderArgs,
+        watch: Watch,
     ) -> Result<(Vec<ContentBlock>, Vec<PathBuf>), String> {
         // However this ends, drawing ends with it.
-        let stop = StopOnDrop(Watch::default());
-        let drawn = self.render_all(a, stop.0.clone());
+        let stop = StopOnDrop(watch);
+        let drawn = self.render_all(a, &stop.0);
         let Some(longest) = limits().time() else {
             return drawn.await;
         };
@@ -41,7 +75,7 @@ impl Server {
     async fn render_all(
         &self,
         a: RenderArgs,
-        watch: Watch,
+        watch: &Watch,
     ) -> Result<(Vec<ContentBlock>, Vec<PathBuf>), String> {
         limits().rows(a.rows.len())?;
         let raw = self.store.load(&a.scene_id).map_err(err)?;
@@ -77,7 +111,6 @@ impl Server {
             sound: !a.muted,
             backend: self.backend,
             assets: self.store.assets_dir(),
-            watch,
         });
         // A still at a moment gets its own file: `main-v3.at2.5s.png`; a
         // row too: `main-v3.r2.png`.
@@ -130,6 +163,7 @@ impl Server {
                     Some(_) => format!("{tag}{at}{}", a.format.ext()),
                     None => format!("{tag}pdf"),
                 };
+                let file = watch.file();
                 let (scene, how, sizes) = (Arc::clone(scene), Arc::clone(&how), sizes.clone());
                 let job = tokio::task::spawn_blocking(move || {
                     let _turn = if moving {
@@ -137,11 +171,13 @@ impl Server {
                     } else {
                         crate::turns::drawing()
                     };
-                    how.watch.check()?;
-                    match &size {
-                        Some(size) => draw(&scene, size, &how),
+                    file.check()?;
+                    let drawn = match &size {
+                        Some(size) => draw(&scene, size, &how, &file),
                         None => draw_pages(&scene, &sizes, &how),
-                    }
+                    };
+                    file.reach(1.0);
+                    drawn
                 });
                 jobs.push_back((name, label, ext, job));
             }
@@ -254,6 +290,28 @@ impl Server {
             ));
         }
         Ok((content, files))
+    }
+}
+
+/// Tells `client` how many of its `files` are done every [`PROGRESS_EVERY`],
+/// when it asked to know and there's news: a quick render sends nothing.
+/// Never returns.
+async fn report_progress(client: &RequestContext<RoleServer>, watch: Watch, files: Option<usize>) {
+    let Some(token) = client.meta.get_progress_token() else {
+        return std::future::pending().await;
+    };
+    let mut told = 0.0;
+    loop {
+        tokio::time::sleep(PROGRESS_EVERY).await;
+        let done = watch.files_done();
+        if done <= told {
+            continue;
+        }
+        told = done;
+        let mut news = ProgressNotificationParam::new(token.clone(), done);
+        news.total = files.map(|n| n as f64);
+        // A client that's gone cancels the call; nothing to do here.
+        let _ = client.peer.notify_progress(news).await;
     }
 }
 

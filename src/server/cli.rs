@@ -111,7 +111,9 @@ impl Server {
             }
             args.pages = true;
         }
-        let (blocks, files) = self.render_impl(args).await?;
+        let (blocks, files) = self
+            .render_impl(args, crate::watch::Watch::default())
+            .await?;
         let out = r.out.clone().unwrap_or_else(|| PathBuf::from("."));
         std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
         // Each file copied into `out`, and the reply naming the copy.
