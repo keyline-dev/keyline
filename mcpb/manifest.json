@@ -16,7 +16,7 @@
     "type": "git",
     "url": "https://github.com/keyline-dev/keyline"
   },
-  "license": "FSL-1.1-ALv2",
+  "license": "PolyForm-Noncommercial-1.0.0 OR LicenseRef-PolyForm-Free-Trial-1.0.0",
   "keywords": ["design", "images", "ads", "social media", "render"],
   "server": {
     "type": "binary",

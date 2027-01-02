@@ -164,7 +164,7 @@ video off: no ffmpeg; install it (brew install ffmpeg) or pass --ffmpeg <path>; 
 | `base64` | string | | Or a still image's bytes, base64. They pass through the model, so keep this for small files |
 | `id` | string | generated | The id layers use to refer to it; an existing id is replaced |
 
-Give exactly one of `url`, `path` or `base64`. Video clips (MP4, MOV, WebM…) and sounds (MP3, M4A, WAV…, for a [soundtrack](scene.md#soundtrack)) need [ffmpeg](#ffmpeg) and can't come as base64. SVGs are rasterized at their drawn size, so they stay sharp. A `.cube` file is a color look for a [`filter`'s `lut`](scene.md#filters).
+Give exactly one of `url`, `path` or `base64`. Video clips (MP4, MOV, WebM…) and sounds (MP3, M4A, WAV…, for a [soundtrack](scene.md#soundtrack)) need [ffmpeg](#ffmpeg) and can't come as base64. SVGs are rasterized at their drawn size, so they stay sharp. An image an SVG links to by path or URL isn't loaded; put it inside the SVG as a `data:` URL. A `.cube` file is a color look for a [`filter`'s `lut`](scene.md#filters).
 
 Reply: the asset's id, its intrinsic size and the scene version; for a clip, also its length, frame rate and `sound` when it has any; for a sound, `sound` and its length; for a color look, `lut`.
 

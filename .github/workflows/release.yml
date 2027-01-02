@@ -74,11 +74,13 @@ jobs:
         run: |
           name=keyline-mcp-${GITHUB_REF_NAME}-${{ matrix.os }}-${{ matrix.arch }}
           mkdir "$name"
+          cp LICENSE*.md icons/LICENSE-*.txt "$name"/
+          cp fonts/OFL.txt "$name"/LICENSE-inter.txt
           if [ "${{ matrix.os }}" = windows ]; then
-            cp target/release/keyline-mcp.exe LICENSE.md README.md "$name"/
+            cp target/release/keyline-mcp.exe README.md "$name"/
             7z a -tzip "$name.zip" "$name" > /dev/null
           else
-            cp target/release/keyline-mcp LICENSE.md README.md "$name"/
+            cp target/release/keyline-mcp README.md "$name"/
             tar czf "$name.tar.gz" "$name"
           fi
       - uses: actions/upload-artifact@v4
@@ -117,7 +119,8 @@ jobs:
           tar xzf "dist/$mac.tar.gz" -C "$RUNNER_TEMP"
           unzip -q "dist/$win.zip" -d "$RUNNER_TEMP"
           mv "$RUNNER_TEMP/$mac/keyline-mcp" "$RUNNER_TEMP/$win/keyline-mcp.exe" bundle/server/
-          cp mcpb/manifest.json LICENSE.md bundle/
+          cp mcpb/manifest.json LICENSE*.md icons/LICENSE-*.txt bundle/
+          cp fonts/OFL.txt bundle/LICENSE-inter.txt
           npx -y @anthropic-ai/mcpb validate bundle/manifest.json
           npx -y @anthropic-ai/mcpb pack bundle "dist/keyline-mcp-${GITHUB_REF_NAME#v}.mcpb"
       - name: Checksums
@@ -179,6 +182,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then tar=$SYSTEMROOT/System32/tar.exe; fi
           mkdir bundle
           "$tar" -xf keyline-mcp-*.mcpb -C bundle
+          ls bundle/LICENSE.md bundle/LICENSE-NONCOMMERCIAL.md bundle/LICENSE-FREE-TRIAL.md
           init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
           reply=$(echo "$init" | bundle/server/${{ matrix.exe }} '--no-motion=${user_config.stills_only}' --folder '${user_config.folders}' --data "$RUNNER_TEMP/data" | head -n 1)
           echo "$reply"
@@ -223,6 +227,7 @@ jobs:
       - name: The published image answers MCP
         run: |
           init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
+          (cd plugin && ls LICENSE*.md) | docker run -i --rm --entrypoint sh "ghcr.io/keyline-dev/keyline-mcp:${GITHUB_REF_NAME#v}" -c 'cd /usr/share/doc/keyline-mcp && xargs ls'
           reply=$(echo "$init" | docker run -i --rm "ghcr.io/keyline-dev/keyline-mcp:${GITHUB_REF_NAME#v}" | head -n 1)
           echo "$reply"
           echo "$reply" | grep -q '"serverInfo"'

@@ -6,6 +6,7 @@ use std::io::Read as _;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
+use resvg::usvg::{self, Tree};
 use skia_safe::{
     AlphaType, ColorType, Data, FilterMode, Image, ImageInfo, Matrix, MipmapMode, Paint,
     SamplingOptions, TileMode, images,
@@ -242,9 +243,26 @@ pub(super) fn at_most(img: &Image, width: f32) -> Image {
     surface.image_snapshot()
 }
 
+/// Parses an SVG, leaving out images it links to by path: resvg would read
+/// them from anywhere on the disk, past the folders keyline may read.
+/// Images inside it, as `data:` URLs, are kept.
+fn svg_tree(bytes: &[u8]) -> Result<Tree> {
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_string: Box::new(|_, _, _| None),
+            ..Default::default()
+        },
+    };
+    Ok(Tree::from_data(
+        bytes,
+        &usvg::Options::default(),
+        &resolvers,
+    )?)
+}
+
 /// Reads an SVG's intrinsic size, which doubles as validation on upload.
 pub fn svg_size(bytes: &[u8]) -> Result<(f32, f32)> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())?;
+    let tree = svg_tree(bytes)?;
     let s = tree.size();
     Ok((s.width(), s.height()))
 }
@@ -256,7 +274,7 @@ pub fn raster_size(bytes: &[u8]) -> Option<(f32, f32)> {
 }
 
 pub(super) fn svg_image(bytes: &[u8], pw: u32, ph: u32) -> Result<Image> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())?;
+    let tree = svg_tree(bytes)?;
     let mut pixmap =
         resvg::tiny_skia::Pixmap::new(pw, ph).ok_or_else(|| anyhow!("bad SVG raster size"))?;
     let s = tree.size();
@@ -307,6 +325,8 @@ pub fn aim(
 
 #[cfg(test)]
 mod tests {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
     use super::*;
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -375,6 +395,38 @@ mod tests {
             ),
             (0.5, 0.0)
         );
+    }
+
+    #[test]
+    fn an_svg_shows_images_inside_it_but_no_files_it_links_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let red = r##"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9" fill="#f00"/></svg>"##;
+        let file = dir.path().join("red.svg");
+        std::fs::write(&file, red).unwrap();
+        let at = file.to_str().unwrap().replace('\\', "/");
+        let inline = format!("data:image/svg+xml;base64,{}", STANDARD.encode(red));
+        let shown = |body: String| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{body}</svg>"#
+            );
+            let img = svg_image(svg.as_bytes(), 9, 9).unwrap();
+            img.peek_pixels().unwrap().get_color((4, 4)).a() > 0
+        };
+        let image = |href: &str| format!(r#"<image href="{href}" width="9" height="9"/>"#);
+        let filter = |href: &str| {
+            format!(
+                r#"<filter id="f"><feImage href="{href}"/></filter><rect width="9" height="9" filter="url(#f)"/>"#
+            )
+        };
+        assert!(shown(image(&inline)) && shown(filter(&inline)));
+        assert!(!shown(image(&at)) && !shown(filter(&at)));
+        // Nor through an SVG that is inside it.
+        let nested = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9">{}</svg>"#,
+            image(&at)
+        );
+        let nested = format!("data:image/svg+xml;base64,{}", STANDARD.encode(nested));
+        assert!(!shown(image(&nested)));
     }
 
     #[test]

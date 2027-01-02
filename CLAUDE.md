@@ -79,9 +79,12 @@ Rust only. Stable toolchain, latest edition. Packaging and client setup files si
 
 ## License
 
-The project is source-available under the Functional Source License 1.1 with the Apache 2.0 future license, FSL-1.1-ALv2 (`LICENSE.md`): anyone may use, modify and redistribute it, commercially too, for any purpose except a competing use (making it available to others in a commercial product or service that substitutes for it or offers substantially the same functionality; a hosted version counts), and each release also becomes Apache-2.0 two years after it ships. Keep it that way:
+keyline is source-available, never "open source". Since 0.13.0 it comes under the user's choice of PolyForm Noncommercial 1.0.0 (`LICENSE-NONCOMMERCIAL.md`) or PolyForm Free Trial 1.0.0 (`LICENSE-FREE-TRIAL.md`); any other commercial use needs a paid license from the owner (hello@keyline.dev). `LICENSE.md` says which license applies to which version: 0.7.1 to 0.12.0 stay under FSL-1.1-ALv2, each becoming Apache-2.0 two years after its release, and 0.1.0 to 0.7.0 under PolyForm Shield 1.0.0. Keep it that way:
 
-- Only add dependencies and assets under permissive licenses (MIT, Apache-2.0, BSD, OFL, …); no GPL/AGPL/copyleft, which would conflict with the license and with its Apache-2.0 future.
+- The two PolyForm texts are word for word as polyformproject.org publishes them: never edit them. `tests/licenses.rs` checks them, and that `plugin/` holds the same three files.
+- Every download carries all three files and the third-party license files.
+- Don't add PolyForm Small Business: it would let a startup build a competitor.
+- Only add dependencies and assets under permissive licenses (MIT, Apache-2.0, BSD, OFL, …); no GPL/AGPL/copyleft, which would conflict with selling commercial licenses.
 - Third-party assets keep their own license file next to them (e.g. `fonts/OFL.txt`).
 - Fonts or other files that may not be redistributed (e.g. Clash Display in `fonts/local/`) stay gitignored and are never committed.
 

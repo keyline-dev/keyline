@@ -33,4 +33,4 @@ Privacy policy: https://keyline.dev/privacy/ · Security and support: https://ke
 
 ## License
 
-Functional Source License 1.1, Apache 2.0 future (FSL-1.1-ALv2): https://keyline.dev/license/
+keyline is source-available, and free for noncommercial use. Two licenses apply, and you pick one: [PolyForm Noncommercial 1.0.0](LICENSE-NONCOMMERCIAL.md), or [PolyForm Free Trial 1.0.0](LICENSE-FREE-TRIAL.md) to evaluate it, for a company too. Any other commercial use, including use inside a company and client work, needs a paid license: hello@keyline.dev. More: https://keyline.dev/license/
