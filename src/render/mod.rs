@@ -10,6 +10,7 @@ mod image;
 mod lut;
 mod mask;
 mod output;
+mod page;
 mod paint;
 mod ready;
 
@@ -174,20 +175,22 @@ pub fn render_image_with(
     hide_text: bool,
     seeded: HashMap<String, Image>,
 ) -> Result<Image> {
-    let (w, h) = pixel_size(size, px);
-    let mut surface =
-        surfaces::raster_n32_premul((w, h)).ok_or_else(|| anyhow!("can't allocate {w}×{h}"))?;
-    draw_scene(
-        surface.canvas(),
-        scene,
-        size,
-        px,
-        assets_dir,
-        hide_text,
-        &mut Ready::with(seeded),
-        false,
-    )?;
-    Ok(surface.image_snapshot())
+    page::from_the_top(|| {
+        let (w, h) = pixel_size(size, px);
+        let mut surface =
+            surfaces::raster_n32_premul((w, h)).ok_or_else(|| anyhow!("can't allocate {w}×{h}"))?;
+        draw_scene(
+            surface.canvas(),
+            scene,
+            size,
+            px,
+            assets_dir,
+            hide_text,
+            &mut Ready::with(seeded),
+            false,
+        )?;
+        Ok(surface.image_snapshot())
+    })
 }
 
 /// Draws the scene onto any canvas, CPU, GPU or a PDF page (`pdf`).
