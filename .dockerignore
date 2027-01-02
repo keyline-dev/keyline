@@ -1,2 +1,5 @@
 *
 !bin/
+!LICENSE*.md
+!icons/LICENSE-*.txt
+!fonts/OFL.txt

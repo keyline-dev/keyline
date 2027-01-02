@@ -2,7 +2,8 @@
 name = "keyline-mcp"
 version = "0.12.0"
 edition = "2024"
-license = "FSL-1.1-ALv2"
+# A file: PolyForm Free Trial has no SPDX identifier for `license`.
+license-file = "LICENSE.md"
 description = "Design engine for AI agents: images at every size, no Chrome, 2× fewer tokens"
 
 # `cargo deb` (a build tool, run in the release workflow) packages the binary.
@@ -15,7 +16,7 @@ depends = "$auto"
 recommends = "libvulkan1"
 assets = [
     ["target/release/keyline-mcp", "usr/bin/", "755"],
-    ["LICENSE.md", "usr/share/doc/keyline-mcp/", "644"],
+    ["LICENSE*.md", "usr/share/doc/keyline-mcp/", "644"],
     ["README.md", "usr/share/doc/keyline-mcp/", "644"],
     ["fonts/OFL.txt", "usr/share/doc/keyline-mcp/LICENSE-inter.txt", "644"],
     ["icons/LICENSE-lucide.txt", "usr/share/doc/keyline-mcp/", "644"],

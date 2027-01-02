@@ -14,7 +14,7 @@ Thanks for helping. Issues, bug reports and pull requests are welcome. Before a 
 
 ## Contributor agreement
 
-This agreement is between you and Yuval Tal ("the Owner"), who owns keyline and licenses it under the Functional Source License 1.1 with the Apache 2.0 future license (FSL-1.1-ALv2). "Your Contribution" means anything you submit to keyline, in a pull request, an issue, a patch or any other way, including code, documentation, images and tests.
+This agreement is between you and Yuval Tal ("the Owner"), who owns keyline and licenses it under the PolyForm Noncommercial License 1.0.0 and the PolyForm Free Trial License 1.0.0, and sells commercial licenses ([LICENSE.md](LICENSE.md)). "Your Contribution" means anything you submit to keyline, in a pull request, an issue, a patch or any other way, including code, documentation, images and tests.
 
 By submitting Your Contribution, you agree that:
 
