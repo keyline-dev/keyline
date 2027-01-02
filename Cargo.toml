@@ -1,6 +1,6 @@
 [package]
 name = "keyline-mcp"
-version = "0.13.0"
+version = "0.13.1"
 edition = "2024"
 # A file: PolyForm Free Trial has no SPDX identifier for `license`.
 license-file = "LICENSE.md"
