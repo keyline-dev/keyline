@@ -2,7 +2,7 @@
 
 keyline is a design engine for AI agents. Claude describes a design once as a small JSON scene, and keyline renders it to PNG, JPEG, WebP, vector PDF, GIF, animated PNG, MP4 or WebM at every size you ask for: a square post, a landscape banner and a tall story from one layout. Before rendering, it measures the design and reports text that overflows, is cut off or has too little contrast, so Claude fixes problems without looking at pixels.
 
-keyline is a design tool, not an image generator: no model draws pixels. The same scene always renders the same image, and photos and logos are your own files.
+keyline is a design tool, not an image generator: no model draws pixels. The same scene always renders the same design, and photos and logos are your own files.
 
 ## Try it
 

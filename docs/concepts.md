@@ -1,6 +1,6 @@
 # Concepts
 
-keyline is a design engine driven by an AI agent. The agent writes a design as a small JSON scene through six MCP tools; keyline lays it out at every size you need, checks it, and renders it. This page explains the ideas. The fields are in the [scene format reference](scene.md), and the calls and replies in the [tools reference](tools.md).
+keyline is a design engine driven by an AI agent. The agent writes a design as a small JSON scene through seven MCP tools; keyline lays it out at every size you need, checks it, and renders it. This page explains the ideas. The fields are in the [scene format reference](scene.md), and the calls and replies in the [tools reference](tools.md).
 
 ## What a scene is
 
