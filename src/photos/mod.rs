@@ -2,19 +2,27 @@
 //! photo used at six sizes, or checked after each of ten edits, decodes
 //! once. Its pixels go in a file ([`files`]) that every keyline process on the
 //! machine maps into memory, now and after a restart; the system decides how
-//! much of it stays there. The images in use are kept here, so Skia can reuse
-//! what it made of them, and the least recently used go first, by bytes.
+//! much of it stays there. The images in use are held here, since what Skia
+//! makes of one, its smaller copies and its copy on the GPU, lasts as long as
+//! that image does. The least recently used go first, by bytes.
 
 mod files;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
-use anyhow::Result;
-use skia_safe::{Data, Image};
+use anyhow::{Error, Result, anyhow};
+use moka::policy::EvictionPolicy;
+use moka::sync::Cache;
+use skia_safe::{Data, Image, graphics};
 
 use files::Files;
+
+/// How long an image may go undrawn before its memory is freed. Mapping its
+/// file again takes under a millisecond, its smaller copies about ten.
+const IDLE: Duration = Duration::from_secs(600);
 
 /// Where decoded images are kept, and how many.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +35,8 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    /// 512 MB, a dozen 12-megapixel photos, which take 46 MB each decoded;
-    /// no folder.
+    /// 512 MB, which holds some thirty 12-megapixel photos with pixel files,
+    /// eight without; no folder.
     fn default() -> Self {
         Settings {
             memory_mb: 512,
@@ -59,7 +67,13 @@ fn settings() -> &'static Settings {
 
 /// Every render's cache. Lives as long as the process.
 pub(crate) fn shared() -> &'static Photos {
-    PHOTOS.get_or_init(|| Photos::new(settings()))
+    PHOTOS.get_or_init(|| {
+        // Skia keeps every image's smaller copies in one cache, of 32 MB: one
+        // 24-megapixel photo's. With two photos it made them at each draw.
+        let room = graphics::resource_cache_total_bytes_limit().max(memory_bytes());
+        graphics::set_resource_cache_total_bytes_limit(room);
+        Photos::new(settings(), IDLE)
+    })
 }
 
 /// How many bytes of decoded images are kept.
@@ -112,87 +126,61 @@ struct Held {
 }
 
 impl Held {
-    /// The bytes it takes from this process's memory: its pixels, unless
-    /// they're in a file, where the system can drop them and read them again.
-    /// Drawn shrunk, a mapped one still needs its smaller copies, a third.
-    fn bytes(&self) -> usize {
+    /// The KB it takes from this process's memory: the smaller copies Skia
+    /// draws it from when it's shrunk, a third of its pixels, and the pixels,
+    /// unless they're in a file, where the system can drop them and read them
+    /// again.
+    fn kb(&self) -> u32 {
         let pixels = self.image.image_info().compute_min_byte_size();
-        if self.file.is_some() {
-            pixels / 3
-        } else {
-            pixels
-        }
+        let all = pixels / 3 + if self.file.is_some() { 0 } else { pixels };
+        u32::try_from(all.div_ceil(1024)).unwrap_or(u32::MAX)
     }
 }
-
-/// An image once it's decoded. Whoever decodes it holds the lock, so others
-/// wanting it wait for that one instead of decoding their own.
-type Slot = Arc<Mutex<Option<Held>>>;
 
 /// A bounded cache of decoded images.
 pub(crate) struct Photos {
-    cap: usize,
     files: Option<Files>,
-    kept: Mutex<Kept>,
-}
-
-#[derive(Default)]
-struct Kept {
-    images: HashMap<Key, Entry>,
-    /// The sum of the entries' bytes.
-    bytes: usize,
-    /// Counts lookups, to tell which entry was used last.
-    clock: u64,
-}
-
-#[derive(Default)]
-struct Entry {
-    slot: Slot,
-    /// What it takes ([`Held::bytes`]); 0 until decoded.
-    bytes: usize,
-    used: u64,
+    held: Cache<Key, Held>,
+    idle: Duration,
+    /// Whether a thread is waiting to free what goes unused.
+    sweeping: Arc<AtomicBool>,
 }
 
 impl Photos {
-    fn new(settings: &Settings) -> Self {
+    fn new(settings: &Settings, idle: Duration) -> Self {
         Photos {
-            cap: settings.memory_mb.saturating_mul(1 << 20),
             files: settings.dir.clone().map(Files::new),
-            kept: Mutex::default(),
+            held: Cache::builder()
+                .max_capacity(settings.memory_mb.saturating_mul(1024) as u64)
+                .weigher(|_, held: &Held| held.kb())
+                .time_to_idle(idle)
+                .eviction_policy(EvictionPolicy::lru())
+                .build(),
+            idle,
+            sweeping: Arc::default(),
         }
     }
 
-    /// The image for `key`, from `decode` unless it's kept in memory or in a
-    /// file. An image bigger than the whole cache is returned but not kept in
-    /// memory.
+    /// The image for `key`, from `decode` unless it's held or has a file.
+    /// Threads wanting the same one wait for a single decode, and others don't.
+    /// An image bigger than the whole cache is returned but not held.
     ///
     /// # Errors
     /// `decode`'s; nothing is kept, so the next call tries again.
     pub(crate) fn get(&self, key: &Key, decode: impl FnOnce() -> Result<Image>) -> Result<Image> {
-        if self.cap == 0 {
-            return Ok(self.load(key, decode)?.image);
+        let mut loaded = false;
+        let held = self.held.try_get_with_by_ref(key, || {
+            loaded = true;
+            self.load(key, decode)
+        });
+        if loaded {
+            // Makes room now, not at some later call.
+            self.held.run_pending_tasks();
+            self.sweep();
         }
-        let slot = {
-            let mut kept = lock(&self.kept);
-            kept.clock += 1;
-            let now = kept.clock;
-            let entry = kept.images.entry(key.clone()).or_default();
-            entry.used = now;
-            Arc::clone(&entry.slot)
-        };
-        // Only this image's lock is held while it decodes.
-        let mut held = lock(&slot);
-        if let Some(held) = &*held {
-            return Ok(held.image.clone());
-        }
-        let loaded = self.load(key, decode);
-        if let Ok(loaded) = &loaded {
-            *held = Some(loaded.clone());
-        }
-        drop(held);
-        let bytes = loaded.as_ref().map_or(0, Held::bytes);
-        self.settle(key, &slot, bytes);
-        Ok(loaded?.image)
+        // Whoever waited for a decode that failed shares its error.
+        held.map(|held| held.image)
+            .map_err(|e: Arc<Error>| Arc::try_unwrap(e).unwrap_or_else(|e| anyhow!("{e:#}")))
     }
 
     /// The image from its file, else from `decode`, which fills the file for
@@ -206,51 +194,40 @@ impl Photos {
         Ok(mapped.unwrap_or(Held { image, file: None }))
     }
 
+    /// Frees what goes unused, on a thread of its own that ends when nothing
+    /// is held: the cache itself only does so when it's used.
+    fn sweep(&self) {
+        if self.sweeping.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (held, sweeping, idle) = (self.held.clone(), Arc::clone(&self.sweeping), self.idle);
+        let sweep = move || {
+            loop {
+                while held.entry_count() > 0 {
+                    std::thread::sleep(idle);
+                    held.run_pending_tasks();
+                }
+                // Skia frees a gone image's smaller copies at its next draw,
+                // which may not come.
+                graphics::purge_resource_cache();
+                sweeping.store(false, Ordering::Release);
+                // One held since the count was read is this thread's too.
+                if held.entry_count() == 0 || sweeping.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("photos-idle".into());
+        if thread.spawn(sweep).is_err() {
+            self.sweeping.store(false, Ordering::Release);
+        }
+    }
+
     /// The mapped file whose memory `key`'s image is drawn from.
     #[cfg(test)]
     pub(crate) fn mapped(&self, key: &Key) -> Option<Data> {
-        let slot = Arc::clone(&lock(&self.kept).images.get(key)?.slot);
-        let held = lock(&slot);
-        held.as_ref()?.file.clone()
+        self.held.get(key)?.file
     }
-
-    /// Counts a slot that was just filled with `bytes` (0: it failed), and
-    /// makes room for it.
-    fn settle(&self, key: &Key, slot: &Slot, bytes: usize) {
-        let mut kept = lock(&self.kept);
-        // Gone already, or another's: then there's nothing to count.
-        let Some(entry) = kept.images.get_mut(key) else {
-            return;
-        };
-        if !Arc::ptr_eq(&entry.slot, slot) {
-            return;
-        }
-        if bytes == 0 || bytes > self.cap {
-            kept.images.remove(key);
-            return;
-        }
-        entry.bytes = bytes;
-        kept.bytes += bytes;
-        // ponytail: scans every entry per eviction; an ordered index if
-        // caches ever hold many thousands of small SVGs.
-        while kept.bytes > self.cap {
-            let oldest = kept
-                .images
-                .iter()
-                .filter(|(_, e)| e.bytes > 0)
-                .min_by_key(|(_, e)| e.used)
-                .map(|(k, _)| k.clone());
-            let Some(gone) = oldest.and_then(|k| kept.images.remove(&k)) else {
-                return;
-            };
-            kept.bytes -= gone.bytes;
-        }
-    }
-}
-
-/// `m` locked; a panic elsewhere leaves nothing half-written to fear.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

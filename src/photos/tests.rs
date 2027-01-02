@@ -1,20 +1,25 @@
-//! What is kept in memory, and for how long.
+//! What is held in memory, and for how long.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 
 use super::*;
 use crate::store::sha256_hex;
 
-/// A 10×10 image: 400 bytes.
+/// A 100×100 image: 40 KB, 53 with its smaller copies.
 fn image() -> Result<Image> {
-    let mut surface = skia_safe::surfaces::raster_n32_premul((10, 10)).unwrap();
+    let mut surface = skia_safe::surfaces::raster_n32_premul((100, 100)).unwrap();
     Ok(surface.image_snapshot())
 }
 
-/// A cache of `cap` bytes, with no files.
-fn in_memory(cap: usize) -> Photos {
-    let photos = Photos::new(&Settings::default());
-    Photos { cap, ..photos }
+/// A cache of `kb`, with no files.
+fn in_memory(kb: u64) -> Photos {
+    let mut photos = Photos::new(&Settings::default(), IDLE);
+    photos.held = Cache::builder()
+        .max_capacity(kb)
+        .weigher(|_, held: &Held| held.kb())
+        .eviction_policy(EvictionPolicy::lru())
+        .build();
+    photos
 }
 
 fn key(name: &str) -> Key {
@@ -27,7 +32,7 @@ fn has(photos: &Photos, name: &str) -> bool {
 }
 
 #[test]
-fn a_kept_image_is_the_same_object() {
+fn a_held_image_is_the_same_object() {
     let photos = in_memory(1000);
     let first = photos.get(&key("a"), image).unwrap();
     let again = photos.get(&key("a"), || panic!("decoded twice")).unwrap();
@@ -43,35 +48,55 @@ fn a_kept_image_is_the_same_object() {
 
 #[test]
 fn the_least_recently_used_goes_first() {
-    let photos = in_memory(1000);
+    let photos = in_memory(120);
     for name in ["a", "b"] {
         photos.get(&key(name), image).unwrap();
     }
     assert!(has(&photos, "a"));
     photos.get(&key("c"), image).unwrap();
     assert!(has(&photos, "a") && has(&photos, "c") && !has(&photos, "b"));
-    assert_eq!(lock(&photos.kept).bytes, 800);
+    assert_eq!(photos.held.weighted_size(), 2 * 53);
 }
 
 #[test]
-fn an_image_over_the_cap_is_drawn_but_not_kept() {
-    for cap in [0, 399] {
-        let photos = in_memory(cap);
+fn an_image_over_the_cap_is_drawn_but_not_held() {
+    for kb in [0, 52] {
+        let photos = in_memory(kb);
         assert!(photos.get(&key("a"), image).is_ok());
         assert!(!has(&photos, "a"));
-        assert_eq!(lock(&photos.kept).bytes, 0);
-        assert!(lock(&photos.kept).images.is_empty());
+        assert_eq!(photos.held.entry_count(), 0);
     }
-    let photos = in_memory(400);
+    let photos = in_memory(53);
     photos.get(&key("a"), image).unwrap();
     assert!(has(&photos, "a"), "one that just fits stays");
 }
 
 #[test]
-fn a_failure_is_not_remembered() {
+fn a_failure_is_told_and_not_remembered() {
     let photos = in_memory(1000);
-    assert!(!has(&photos, "a"));
+    let failed = photos.get(&key("a"), || {
+        Err(anyhow!("no such file").context("asset a missing"))
+    });
+    assert_eq!(
+        format!("{:#}", failed.unwrap_err()),
+        "asset a missing: no such file"
+    );
     assert!(photos.get(&key("a"), image).is_ok());
+}
+
+#[test]
+fn what_goes_unused_is_let_go_without_another_call() {
+    let photos = Photos::new(&Settings::default(), Duration::from_millis(50));
+    for _ in 0..2 {
+        photos.get(&key("a"), image).unwrap();
+        assert_eq!(photos.held.entry_count(), 1);
+        let started = std::time::Instant::now();
+        while photos.sweeping.load(Ordering::Acquire) {
+            assert!(started.elapsed() < Duration::from_secs(20), "still held");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(photos.held.entry_count(), 0);
+    }
 }
 
 #[test]

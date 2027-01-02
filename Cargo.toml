@@ -26,6 +26,7 @@ assets = [
 anyhow = "1.0.104"
 base64 = "0.23.1"
 gif = "0.14.2"
+moka = { version = "0.12.16", default-features = false, features = ["sync"] }
 png = "0.18.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json"] }
 resvg = { version = "0.48.1", default-features = false }
