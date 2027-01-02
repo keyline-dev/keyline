@@ -10,6 +10,8 @@ use anyhow::{Result, anyhow};
 use skia_safe::{AlphaType, ColorType, ImageInfo};
 
 use crate::scene::{Scene, Size};
+use crate::telemetry::codes::ErrorCode;
+use crate::telemetry::{self, Coded as _, Stage};
 use crate::watch::Watch;
 
 /// One frame's pixels, RGBA, unpremultiplied.
@@ -53,6 +55,7 @@ pub fn each_frame(
         }
         let draw = |(at, seeded): (Scene, HashMap<String, skia_safe::Image>)| {
             let _turn = crate::turns::drawing();
+            let _drawing = telemetry::stage(Stage::Draw);
             rgba(&super::render_image_with(
                 &at, size, 1.0, assets_dir, false, seeded,
             )?)
@@ -65,7 +68,7 @@ pub fn each_frame(
             std::thread::scope(|s| {
                 let handles: Vec<_> = moments
                     .into_iter()
-                    .map(|m| s.spawn(move || draw(m)))
+                    .map(|m| s.spawn(telemetry::carry(move || draw(m))))
                     .collect();
                 handles
                     .into_iter()
@@ -79,6 +82,7 @@ pub fn each_frame(
         for (i, frame) in (start..).zip(drawn) {
             let frame = frame?;
             emit(&frame, prev.as_ref())?;
+            telemetry::frame_drawn();
             // The rest, and finishing the file, is the last step.
             watch.reach(i as f32 / count as f32);
             prev = Some(frame);
@@ -149,7 +153,8 @@ pub fn animation_dims(
     format: &str,
 ) -> Result<(usize, usize, usize)> {
     let duration = crate::anim::shots::length(scene)
-        .ok_or_else(|| anyhow!("{format} needs an animated scene: give it a duration"))?;
+        .ok_or_else(|| anyhow!("{format} needs an animated scene: give it a duration"))
+        .code(ErrorCode::UnsupportedFormat)?;
     let px = |v: f32| usize::try_from(v.round().max(1.0) as i64);
     Ok((
         ((duration * fps).round() as usize).max(1),
@@ -197,6 +202,7 @@ pub fn render_apng(
     writer.set_blend_op(png::BlendOp::Source)?;
     writer.set_dispose_op(png::DisposeOp::None)?;
     each_frame(scene, size, fps, count, assets_dir, watch, |frame, prev| {
+        let _encoding = telemetry::stage(Stage::Encode);
         let ([x, y, bw, bh], pixels) = part(frame, prev, w);
         writer.reset_frame_position()?;
         writer.set_frame_dimension(u32::try_from(bw)?, u32::try_from(bh)?)?;
@@ -233,6 +239,7 @@ pub fn render_gif(
         // GIF counts in hundredths; browsers slow anything under 2 down.
         let delay = ((100.0 / fps).round() as u16).max(2);
         each_frame(scene, size, fps, count, assets_dir, watch, |frame, prev| {
+            let _encoding = telemetry::stage(Stage::Encode);
             let ([x, y, bw, bh], mut pixels) = part(frame, prev, w);
             let mut frame = gif::Frame::from_rgba_speed(
                 u16::try_from(bw)?,

@@ -6,10 +6,10 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::{
-    assign_ids, blame_token, culprit, find_frame, parse_layer, reserve_ids, resolve_assets,
-};
+use super::{assign_ids, blame, find_frame, parse_layer, reserve_ids, resolve_assets};
 use crate::scene::{Layer, Scene};
+use crate::telemetry::codes::ErrorCode;
+use crate::telemetry::{self, Coded as _};
 
 /// Replaces frame `id`'s children with `kids`, a list of layers (or `null`,
 /// none), parsed and given ids as `layer_add` does.
@@ -27,10 +27,7 @@ pub(super) fn set_children(scene: &mut Scene, id: &str, kids: Value) -> Result<(
         let at = |e: String| format!("children[{i}]: {e}");
         super::guesses::dollar::whole(&mut v, &scene.tokens);
         crate::reuse::tokens::bind(&mut v, &scene.tokens).map_err(at)?;
-        let mut layer = parse_layer(&v).map_err(|e| match culprit(&v) {
-            Some((path, c, e)) => at(format!("{path}: {}", blame_token(c, e))),
-            None => at(blame_token(&v, e)),
-        })?;
+        let mut layer = parse_layer(&v).map_err(|e| at(blame(&v, e)))?;
         resolve_assets(&mut layer, &scene.assets);
         reserve_ids(&layer, &mut taken);
         parsed.push(layer);
@@ -38,8 +35,10 @@ pub(super) fn set_children(scene: &mut Scene, id: &str, kids: Value) -> Result<(
     for layer in &mut parsed {
         assign_ids(layer, &mut taken);
     }
-    let children =
-        find_frame(&mut scene.layers, id).ok_or_else(|| format!("no frame with id {id}"))?;
+    let children = find_frame(&mut scene.layers, id)
+        .ok_or_else(|| format!("no frame with id {id}"))
+        .code(ErrorCode::UnknownLayer)?;
+    telemetry::layers_added(&parsed);
     *children = parsed;
     Ok(())
 }
@@ -75,11 +74,15 @@ pub(super) fn move_layer(
     let to = match parent {
         None => Where::Same,
         Some(Value::Null) => Where::Root,
-        Some(Value::String(p)) if p == id => return Err("a layer can't hold itself".into()),
+        Some(Value::String(p)) if p == id => {
+            return Err("a layer can't hold itself".into()).code(ErrorCode::BadOperation);
+        }
         Some(Value::String(p)) => Where::Frame(p),
         Some(_) => return Err("parent is a frame id, or null for the scene".into()),
     };
-    let from = holder(&scene.layers, id, None).ok_or_else(|| format!("no layer with id {id}"))?;
+    let from = holder(&scene.layers, id, None)
+        .ok_or_else(|| format!("no layer with id {id}"))
+        .code(ErrorCode::UnknownLayer)?;
     let layer = take(&mut scene.layers, id).ok_or_else(|| format!("no layer with id {id}"))?;
     let dest = match to {
         Where::Root => None,
@@ -90,7 +93,8 @@ pub(super) fn move_layer(
         None => &mut scene.layers,
         // Gone from the tree with the layer: a frame inside it.
         Some(p) => find_frame(&mut scene.layers, p)
-            .ok_or_else(|| format!("no frame with id {p} outside {id}"))?,
+            .ok_or_else(|| format!("no frame with id {p} outside {id}"))
+            .code(ErrorCode::UnknownLayer)?,
     };
     let at = index.map_or(list.len(), |i| i.min(list.len()));
     list.insert(at, layer);

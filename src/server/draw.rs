@@ -11,6 +11,7 @@ use crate::render::{
     Format, encode, render_apng, render_gif, render_image, render_pdf, render_png_on,
 };
 use crate::scene::{Scene, Size};
+use crate::telemetry::{self, Coded as _, codes::ErrorCode};
 use crate::watch::Watch;
 
 /// How every file of one render is drawn.
@@ -58,7 +59,12 @@ pub(super) fn draw(scene: &Scene, size: &Size, how: &How, watch: &Watch) -> anyh
     if video && format == Format::Pdf {
         return Err(anyhow::anyhow!(
             "pdf can't hold video; render png, jpeg or webp"
-        ));
+        ))
+        .code(ErrorCode::UnsupportedFormat);
+    }
+    // Everything else is drawn on the CPU; `render_png_on` says which it used.
+    if format != Format::Png || video || max_kb.is_some() {
+        telemetry::drawn_on(false);
     }
     let bytes = match format {
         // A still of a scene with video shows the clips' frames at that moment.
@@ -82,7 +88,8 @@ pub(super) fn draw(scene: &Scene, size: &Size, how: &How, watch: &Watch) -> anyh
             };
             let v = crate::video::encode::render_video(
                 &scene, size, scene.fps, assets, container, sound, quality, max_kb, watch,
-            )?;
+            )
+            .code(ErrorCode::FfmpegFailed)?;
             // The reply says how it was encoded, and when
             // even that didn't fit.
             note = match v.rate {
@@ -168,6 +175,7 @@ pub(super) fn draw(scene: &Scene, size: &Size, how: &How, watch: &Watch) -> anyh
 /// One PDF of `scene`, a page per size.
 pub(super) fn draw_pages(scene: &Scene, sizes: &[Size], how: &How) -> anyhow::Result<Drawn> {
     if crate::video::frame::has_video(scene) {
+        telemetry::failed(ErrorCode::UnsupportedFormat);
         anyhow::bail!("pdf can't hold video; render png, jpeg or webp");
     }
     let scenes: Vec<Cow<Scene>> = sizes
@@ -177,6 +185,7 @@ pub(super) fn draw_pages(scene: &Scene, sizes: &[Size], how: &How) -> anyhow::Re
             None => Cow::Borrowed(scene),
         })
         .collect();
+    telemetry::drawn_on(false);
     let pages: Vec<(&Scene, &Size)> = scenes.iter().map(|s| &**s).zip(sizes).collect();
     let (bytes, note) = pdf_within(&pages, &how.assets, how.quality, how.max_kb)?;
     let facts = format!(" ({} pages, {} KB)", pages.len(), bytes.len() / 1024);

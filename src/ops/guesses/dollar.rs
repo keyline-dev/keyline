@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::reuse::tokens::is_name;
 use crate::scene::{Kind, Scene};
+use crate::telemetry::{codes::Correction, corrected};
 
 /// Rewrites every string in `v` that is exactly `"$name"`, for a token
 /// that exists, as `"{{name}}"`.
@@ -17,6 +18,7 @@ pub(crate) fn whole(v: &mut Value, tokens: &BTreeMap<String, Value>) {
             if let Some(name) = s.strip_prefix('$')
                 && tokens.contains_key(name)
             {
+                corrected(Correction::DollarToken);
                 *s = crate::reuse::tokens::braced(name);
             }
         }

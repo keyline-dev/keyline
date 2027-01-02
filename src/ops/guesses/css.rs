@@ -5,6 +5,8 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::telemetry::{codes::Correction, corrected};
+
 /// The fields of a layer, a style or a `media` change.
 pub(super) fn fields(o: &mut Map<String, Value>) {
     padding(o);
@@ -21,30 +23,42 @@ pub(super) fn fields(o: &mut Map<String, Value>) {
             )
         });
         if known {
-            *p = match (v, h) {
+            let read = match (v, h) {
                 (Some(v), Some(h)) => format!("{v}-{h}"),
                 (Some(v), None) => (*v).to_owned(),
                 (None, Some(h)) => (*h).to_owned(),
                 (None, None) => "center".to_owned(),
             };
+            if *p != read {
+                corrected(Correction::PlaceWords);
+                *p = read;
+            }
         }
     }
     for k in ["gap", "borderRadius", "fontSize"] {
         if let Some(n) = o.get(k).and_then(Value::as_str).and_then(px) {
+            corrected(Correction::PxString);
             o.insert(k.into(), n.into());
         }
     }
     if let Some(s) = o.get("shadow").and_then(Value::as_str).and_then(shadows) {
+        corrected(Correction::ShadowString);
         o.insert("shadow".into(), s);
     }
     // CSS `border`, or a stroke written like one: `"4px solid #7C5CFF"`.
+    let mut css = false;
     if !o.contains_key("stroke")
         && let Some(b) = o.remove("border")
     {
+        css = true;
         o.insert("stroke".into(), b);
     }
     if let Some(s) = o.get("stroke").and_then(Value::as_str).and_then(border) {
+        css = true;
         o.insert("stroke".into(), s);
+    }
+    if css {
+        corrected(Correction::Border);
     }
     for k in ["fill", "stroke", "mask", "highlight"] {
         if let Some(v) = o.get_mut(k) {
@@ -71,6 +85,7 @@ fn padding(o: &mut Map<String, Value>) {
             _ => None,
         };
         if let Some(p) = sides {
+            corrected(Correction::PaddingString);
             o.insert("padding".into(), p);
         }
     }
@@ -78,6 +93,7 @@ fn padding(o: &mut Map<String, Value>) {
     if !names.iter().any(|k| o.contains_key(*k)) {
         return;
     }
+    corrected(Correction::PaddingSides);
     // Start from the padding given, as four sides.
     let mut sides = match o.get("padding") {
         Some(Value::Number(n)) => [n.as_f64().unwrap_or(0.0); 4],
@@ -126,6 +142,7 @@ fn margin(o: &mut Map<String, Value>) {
         l
     };
     let y = if place.starts_with("bottom") { b } else { t };
+    corrected(Correction::MarginSides);
     o.insert("margin".into(), json!([x, y]));
 }
 
@@ -217,6 +234,7 @@ fn stops(v: &mut Value) {
                     if let Some(v) = m.remove(k)
                         && let Some(Value::Object(g)) = m.get_mut("gradient")
                     {
+                        corrected(Correction::GradientFields);
                         g.entry(k).or_insert(v);
                     }
                 }
@@ -229,6 +247,7 @@ fn stops(v: &mut Value) {
                         && o.is_number()
                         && c.is_string()
                     {
+                        corrected(Correction::GradientStops);
                         *stop = json!({"offset": o, "color": c});
                     }
                 }
@@ -237,6 +256,7 @@ fn stops(v: &mut Value) {
                         if !stop.contains_key("offset")
                             && let Some(p) = stop.remove(from)
                         {
+                            corrected(Correction::GradientStops);
                             stop.insert("offset".into(), p);
                         }
                     }
@@ -245,6 +265,7 @@ fn stops(v: &mut Value) {
                 if let Some(Value::String(t)) = m.get_mut("type")
                     && let Some(kind) = t.strip_suffix("-gradient")
                 {
+                    corrected(Correction::GradientType);
                     *t = kind.to_owned();
                 }
             }

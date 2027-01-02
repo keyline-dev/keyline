@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::telemetry::{Coded as _, codes::ErrorCode};
+
 /// `path` with a leading `~` component replaced by the home folder; any
 /// other path, or `~` with no home folder known, as it is.
 pub fn expand_home(path: &Path) -> PathBuf {
@@ -62,25 +64,30 @@ impl AllowedDirs {
     pub fn read(&self, path: impl AsRef<Path>, max: usize) -> Result<Vec<u8>, String> {
         let path = path.as_ref();
         if self.0.is_empty() {
-            return Err("local paths are off; start the server with --folder <folder>".into());
+            return Err("local paths are off; start the server with --folder <folder>".into())
+                .code(ErrorCode::PathRefused);
         }
         // The real location, `~` expanded and every symlink and `..` followed.
         let real = std::fs::canonicalize(expand_home(path))
-            .map_err(|_| format!("no such file {}", path.display()))?;
+            .map_err(|_| format!("no such file {}", path.display()))
+            .code(ErrorCode::FileNotFound)?;
         if !self.0.iter().any(|d| real.starts_with(d)) {
             return Err(format!(
                 "{} is outside the folders the server may read (--folder)",
                 path.display()
-            ));
+            ))
+            .code(ErrorCode::PathRefused);
         }
         // ponytail: a folder swapped for a symlink between the check and the
         // open could still redirect it; O_NOFOLLOW per component if that matters.
         // Checked before opening: Windows refuses to open a folder at all,
         // which would hide this clearer answer.
         if !std::fs::metadata(&real).is_ok_and(|m| m.is_file()) {
-            return Err(format!("{} isn't a file", path.display()));
+            return Err(format!("{} isn't a file", path.display())).code(ErrorCode::FileNotFound);
         }
-        let file = std::fs::File::open(&real).map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = std::fs::File::open(&real)
+            .map_err(|e| format!("{}: {e}", path.display()))
+            .code(ErrorCode::DiskFailed)?;
         let meta = file
             .metadata()
             .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -90,12 +97,14 @@ impl AllowedDirs {
                 "{} is larger than {} MB",
                 path.display(),
                 max >> 20
-            ));
+            ))
+            .code(ErrorCode::AssetTooLarge);
         }
         let mut bytes = Vec::new();
         file.take(max64.saturating_add(1))
             .read_to_end(&mut bytes)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+            .map_err(|e| format!("{}: {e}", path.display()))
+            .code(ErrorCode::DiskFailed)?;
         Ok(bytes)
     }
 }

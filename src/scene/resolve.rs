@@ -1,6 +1,7 @@
 //! The scene as drawn: text styles and per-size `media` changes applied.
 
 use super::{Kind, Layer, Scene, Size, check_keys};
+use crate::telemetry::{Coded as _, again, codes::ErrorCode};
 
 /// Keys a style can't set: what makes a layer this layer.
 pub(super) const UNSTYLABLE: &[&str] = &[
@@ -32,10 +33,14 @@ pub(super) fn styled(l: &Layer, scene: &Scene) -> Result<Option<Layer>, String> 
         }
     }
     for name in names.iter().rev() {
-        let style = scene.styles.get(name).ok_or_else(|| {
-            let known: Vec<&str> = scene.styles.keys().map(String::as_str).collect();
-            format!("unknown style {name}; styles: {}", known.join(", "))
-        })?;
+        let style = scene
+            .styles
+            .get(name)
+            .ok_or_else(|| {
+                let known: Vec<&str> = scene.styles.keys().map(String::as_str).collect();
+                format!("unknown style {name}; styles: {}", known.join(", "))
+            })
+            .code(ErrorCode::UnknownStyle)?;
         let mut style = serde_json::Value::Object(style.clone());
         crate::reuse::tokens::substitute(&mut style, &scene.tokens)
             .map_err(|e| format!("style {name}: {e}"))?;
@@ -74,7 +79,7 @@ pub(super) fn styled(l: &Layer, scene: &Scene) -> Result<Option<Layer>, String> 
     }
     obj.remove("style");
     // A style's frame fields (`padding`, `gap`) go where the layer keeps them.
-    crate::ops::normalize(&mut v);
+    again(|| crate::ops::normalize(&mut v));
     let layer: Layer = serde_json::from_value(v.clone()).map_err(|e| format!("style: {e}"))?;
     check_keys(&v, &layer).map_err(|e| format!("style {}: {e}", names.join(", ")))?;
     Ok(Some(layer))

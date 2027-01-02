@@ -16,6 +16,7 @@ pub(super) const MAX_VIDEO_BYTES: usize = 500 * 1024 * 1024;
 use crate::fonts::{Outcome, ensure as ensure_font};
 use crate::render::{Format, encode, raster_size, render_image, svg_size};
 use crate::scene::{Asset, Color, SCHEMA_VERSION, Scene, SizeSpec};
+use crate::telemetry::{self, Coded as _, codes::ErrorCode};
 
 impl Server {
     /// The new scene's id, and the tool's reply.
@@ -23,12 +24,13 @@ impl Server {
         &self,
         a: SceneCreateArgs,
     ) -> Result<(String, String), String> {
+        telemetry::operations(1);
         let template = a.url.is_some() || a.path.is_some();
         let name = a.name.clone();
         let (scene, kept) = if template {
-            self.template(a).await?
+            self.template(a).await.code(ErrorCode::BadTemplate)?
         } else {
-            (blank(a)?, Vec::new())
+            (blank(a).code(ErrorCode::BadValue)?, Vec::new())
         };
         let fonts = self.scene_fonts(&scene).await?;
         let (id, dir) = self.store.create(name.as_deref(), &scene).map_err(err)?;
@@ -64,6 +66,7 @@ impl Server {
     }
 
     pub(super) async fn asset_add_impl(&self, a: AssetAddArgs) -> Result<String, String> {
+        telemetry::operations(1);
         let mut note = String::new();
         let bytes = match (&a.url, &a.path, &a.base64) {
             (Some(url), None, None) => {
@@ -76,16 +79,23 @@ impl Server {
             (None, None, Some(b64)) => {
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(b64.trim())
-                    .map_err(|e| format!("bad base64: {e}"))?;
+                    .map_err(|e| format!("bad base64: {e}"))
+                    .code(ErrorCode::BadAsset)?;
                 if bytes.len() > MAX_ASSET_BYTES {
-                    return Err(format!("asset larger than {} MB", MAX_ASSET_BYTES >> 20));
+                    return Err(format!("asset larger than {} MB", MAX_ASSET_BYTES >> 20))
+                        .code(ErrorCode::AssetTooLarge);
                 }
                 bytes
             }
-            _ => return Err("give exactly one of url, path or base64".into()),
+            _ => {
+                return Err("give exactly one of url, path or base64".into())
+                    .code(ErrorCode::BadArguments);
+            }
         };
         let (server, inline) = (self.clone(), a.base64.is_some());
-        let asset = blocking(move || server.ingest(&bytes, inline)).await??;
+        let asset = blocking(move || server.ingest(&bytes, inline))
+            .await?
+            .code(ErrorCode::BadAsset)?;
         let (width, height, clip) = (asset.width, asset.height, asset.clip);
         let lut = asset.lut;
         let id = a.id.unwrap_or_else(|| format!("a{}", &asset.sha256[..6]));
@@ -126,7 +136,8 @@ impl Server {
             .map(|(w, h)| (w, h, false))
             .or_else(|| svg_size(bytes).ok().map(|(w, h)| (w, h, true)));
         if still.is_some() && bytes.len() > MAX_ASSET_BYTES {
-            return Err(format!("image larger than {} MB", MAX_ASSET_BYTES >> 20));
+            return Err(format!("image larger than {} MB", MAX_ASSET_BYTES >> 20))
+                .code(ErrorCode::AssetTooLarge);
         }
         if still.is_none() && crate::render::is_cube(bytes) {
             crate::render::parse_lut(bytes).map_err(err)?;
@@ -175,7 +186,8 @@ impl Server {
         let a = scene
             .assets
             .get(asset)
-            .ok_or_else(|| format!("no asset {asset}"))?;
+            .ok_or_else(|| format!("no asset {asset}"))
+            .code(ErrorCode::UnknownAsset)?;
         let (iw, ih) = (a.width, a.height);
         let k = 512.0 / iw;
         let (left, top) = (44.0_f32, 22.0_f32);
@@ -255,7 +267,8 @@ impl Server {
         let dir = self.store.root().join("fonts");
         let mut notes = String::new();
         for family in wanted {
-            if let Outcome::Fetched(n) = ensure_font(family, &dir).await.map_err(err)? {
+            let font = telemetry::download(ensure_font(family, &dir)).await;
+            if let Outcome::Fetched(n) = font.map_err(err).code(ErrorCode::FontUnavailable)? {
                 notes.push_str(&format!("fetched font {family} ({n} files)\n"));
             }
         }
@@ -282,7 +295,7 @@ impl Server {
         f: impl FnOnce(&mut Scene) -> Result<T, String> + Send + 'static,
     ) -> Result<(T, Scene), String> {
         let (store, id) = (Arc::clone(&self.store), scene_id.to_owned());
-        tokio::task::spawn_blocking(move || store.edit(&id, f))
+        tokio::task::spawn_blocking(telemetry::carry(move || store.edit(&id, f)))
             .await
             .map_err(|e| e.to_string())?
     }
@@ -291,7 +304,8 @@ impl Server {
 /// A new, empty scene from `a`'s fields.
 fn blank(a: SceneCreateArgs) -> Result<Scene, String> {
     if a.sizes.is_empty() {
-        return Err("give sizes, or a template by url or path".into());
+        return Err("give sizes, or a template by url or path".into())
+            .code(ErrorCode::BadArguments);
     }
     let background = match a.background {
         Some(b) => Color::parse(&b).ok_or_else(|| format!("bad color {b}"))?,

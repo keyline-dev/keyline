@@ -85,6 +85,7 @@ use crate::gpu::{self, Backend};
 use crate::layout::{Placed, layout};
 use crate::photos::Made;
 use crate::scene::{BlendMode, Fit, Kind, Layer, Mask, MaskSource, OneOrMany, Scene, Size, Stroke};
+use crate::telemetry::{self, Stage};
 
 use image::{CENTER, image_rect, svg_image};
 use output::encode_png;
@@ -128,11 +129,16 @@ pub fn render_png_on(
         let draw = |canvas: &skia_safe::Canvas, ready: &mut Ready| {
             draw_scene(canvas, scene, size, 1.0, assets_dir, false, ready, false)
         };
+        let drawing = telemetry::stage(Stage::Draw);
         let mut ready = Ready::prepare(draw)?;
-        if let Some(image) = gpu::render(w, h, |canvas| draw(canvas, &mut ready))? {
+        let image = gpu::render(w, h, |canvas| draw(canvas, &mut ready))?;
+        drop(drawing);
+        if let Some(image) = image {
+            telemetry::drawn_on(true);
             return encode_png(&image);
         }
     }
+    telemetry::drawn_on(false);
     render_png(scene, size, 1.0, assets_dir)
 }
 
@@ -199,6 +205,7 @@ fn draw_scene(
     ready: &mut Ready,
     pdf: bool,
 ) -> Result<()> {
+    let _drawing = telemetry::stage(Stage::Draw);
     canvas.clear(sk_color(scene.background));
     canvas.scale((px, px));
     let mut mask_layers = HashSet::new();
@@ -221,8 +228,10 @@ fn draw_scene(
         drawing_mask: false,
         pdf,
     };
+    let laying_out = telemetry::stage(Stage::Layout);
     let scene = &*scene.for_size(size);
     let placed = layout(scene, size);
+    drop(laying_out);
     for p in &placed {
         ctx.draw(canvas, p, &placed)?;
     }

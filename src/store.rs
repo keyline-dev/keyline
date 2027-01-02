@@ -6,11 +6,25 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
 use crate::edits::Edits;
 use crate::scene::Scene;
+use crate::telemetry::{self, Coded as _, codes::ErrorCode};
+
+/// The data directory: `data`, or `~/.keyline-mcp`.
+///
+/// # Errors
+/// When there's no `data` and no home folder.
+pub fn default_root(data: Option<PathBuf>) -> Result<PathBuf> {
+    match data {
+        Some(dir) => Ok(dir),
+        None => Ok(std::env::home_dir()
+            .context("no home folder; pass --data <folder>")?
+            .join(".keyline-mcp")),
+    }
+}
 
 /// The data directory, and the workspace folders designs live in.
 pub struct Store {
@@ -28,13 +42,7 @@ impl Store {
     /// # Errors
     /// No `data` and no home folder, or the directories can't be created.
     pub fn open_default(data: Option<PathBuf>) -> Result<Self> {
-        let root = match data {
-            Some(dir) => dir,
-            None => std::env::home_dir()
-                .context("no home folder; pass --data <folder>")?
-                .join(".keyline-mcp"),
-        };
-        Self::open(root)
+        Self::open(default_root(data)?)
     }
 
     /// Opens (and creates) a store at `root`.
@@ -89,15 +97,20 @@ impl Store {
     /// A bad or taken name, or I/O failure.
     pub fn create(&self, name: Option<&str>, scene: &Scene) -> Result<(String, Option<PathBuf>)> {
         let id = name.map_or_else(|| self.new_scene_id(), str::to_owned);
-        check_id(&id)?;
+        check_id(&id).code(ErrorCode::BadValue)?;
         // Two creating the same name at once: one of them finds it taken.
         let _turn = self.edits.turn(&id);
         if self.scene_path(&id)?.is_file() {
-            bail!("a design named {id} exists; edit it by that id, or pick another name");
+            return Err(anyhow!(
+                "a design named {id} exists; edit it by that id, or pick another name"
+            ))
+            .code(ErrorCode::NameTaken);
         }
         let dir = self.workspace.first().map(|w| w.join(&id));
         if let Some(dir) = &dir {
-            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .with_context(|| format!("creating {}", dir.display()))
+                .code(ErrorCode::DiskFailed)?;
         }
         self.save(&id, scene)?;
         Ok((id, dir))
@@ -108,15 +121,16 @@ impl Store {
     /// # Errors
     /// Bad id, missing scene, or invalid JSON.
     pub fn load(&self, id: &str) -> Result<Scene> {
-        let path = self.scene_path(id)?;
+        let path = self.scene_path(id).code(ErrorCode::UnknownScene)?;
         let Ok(json) = std::fs::read(&path) else {
+            telemetry::failed(ErrorCode::UnknownScene);
             let names = self.designs();
             if names.is_empty() {
                 bail!("no scene {id}");
             }
             bail!("no scene {id}; designs: {}", names.join(", "));
         };
-        Ok(serde_json::from_slice(&json)?)
+        Ok(serde_json::from_slice(&json).code(ErrorCode::DiskFailed)?)
     }
 
     /// Deletes a scene kept in the data directory, and its renders, as far
@@ -166,7 +180,7 @@ impl Store {
         let line = |e: anyhow::Error| format!("{e:#}");
         let _turn = self.edits.turn(id);
         let mut scene = self.load(id).map_err(line)?;
-        let out = change(&mut scene)?;
+        let out = change(&mut scene).code(ErrorCode::BadValue)?;
         self.save(id, &scene).map_err(line)?;
         Ok((out, scene))
     }
@@ -177,6 +191,7 @@ impl Store {
     /// Bad id or I/O failure.
     pub fn save(&self, id: &str, scene: &Scene) -> Result<()> {
         write_atomic(&self.scene_path(id)?, &serde_json::to_vec_pretty(scene)?)
+            .code(ErrorCode::DiskFailed)
     }
 
     /// Stores bytes under their SHA-256 and returns the hash.
@@ -186,7 +201,7 @@ impl Store {
         // One of another length was cut short, by a crash or a full disk.
         let whole = |m: std::fs::Metadata| m.len() == bytes.len() as u64;
         if !std::fs::metadata(&path).is_ok_and(whole) {
-            write_shared(&path, bytes)?;
+            write_shared(&path, bytes).code(ErrorCode::DiskFailed)?;
         }
         Ok(hash)
     }
@@ -205,7 +220,7 @@ impl Store {
             Some(d) => d.join("renders"),
             None => self.root.join("renders").join(scene_id),
         };
-        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(&dir).code(ErrorCode::DiskFailed)?;
         Ok(dir.join(format!("{size_id}-v{version}.{ext}")))
     }
 

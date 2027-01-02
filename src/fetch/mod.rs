@@ -15,6 +15,7 @@ use reqwest::header::{ETAG, HeaderMap, HeaderName, LAST_MODIFIED, LOCATION};
 use reqwest::{StatusCode, Url};
 
 use crate::store::Store;
+use crate::telemetry::{self, Coded as _, codes::ErrorCode};
 use saved::{Saved, Version};
 
 /// Largest asset accepted from a URL or base64, bytes.
@@ -67,7 +68,8 @@ impl Fetched {
 /// # Errors
 /// Non-http(s) or non-public URLs, HTTP errors, oversized bodies, too many redirects.
 pub async fn fetch(url: &str, store: &Store) -> Result<Fetched> {
-    fetch_checked(url, store, public_addr).await
+    let file = telemetry::download(fetch_checked(url, store, public_addr)).await;
+    file.code(ErrorCode::DownloadFailed)
 }
 
 /// [`fetch`], with `check` giving the address each hop may connect to:
@@ -78,9 +80,11 @@ async fn fetch_checked(
     check: impl AsyncFn(&Url) -> Result<SocketAddr, Failed>,
 ) -> Result<Fetched> {
     if let Some(data) = url.strip_prefix("data:") {
-        return data_url(data).map(Fetched::new);
+        return data_url(data).map(Fetched::new).code(ErrorCode::BadAsset);
     }
-    let url = Url::parse(url).context("bad URL")?;
+    let url = Url::parse(url)
+        .context("bad URL")
+        .code(ErrorCode::UrlRefused)?;
     let saved = Saved::load(store, &url);
     let failed = |e: anyhow::Error| format!("can't fetch {}: {e:#}", shown(&url));
     let fix = "check the url, or add the file by path";
@@ -156,7 +160,10 @@ async fn download(
         if !status.is_success() {
             return Err(anyhow!("HTTP {status}").into());
         }
-        let too_big = || anyhow!("asset larger than {} MB", MAX_ASSET_BYTES >> 20);
+        let too_big = || {
+            telemetry::failed(ErrorCode::AssetTooLarge);
+            anyhow!("asset larger than {} MB", MAX_ASSET_BYTES >> 20)
+        };
         if resp
             .content_length()
             .is_some_and(|n| n > MAX_ASSET_BYTES as u64)
@@ -213,6 +220,7 @@ fn data_url(data: &str) -> Result<Vec<u8>> {
         percent_encoding::percent_decode_str(body).collect()
     };
     if bytes.len() > MAX_ASSET_BYTES {
+        telemetry::failed(ErrorCode::AssetTooLarge);
         bail!("asset larger than {} MB", MAX_ASSET_BYTES >> 20);
     }
     Ok(bytes)
@@ -221,6 +229,7 @@ fn data_url(data: &str) -> Result<Vec<u8>> {
 /// Resolves the URL's host and returns an address only if it's public.
 async fn public_addr(url: &Url) -> Result<SocketAddr, Failed> {
     if !matches!(url.scheme(), "http" | "https") {
+        telemetry::failed(ErrorCode::UrlRefused);
         return Err(anyhow!("only http(s) URLs are allowed").into());
     }
     let host = url.host_str().ok_or_else(|| anyhow!("URL has no host"))?;
@@ -231,6 +240,7 @@ async fn public_addr(url: &Url) -> Result<SocketAddr, Failed> {
         .map_err(Failed::Unreachable)?
         .collect();
     if addrs.is_empty() || addrs.iter().any(|a| !is_public(a.ip())) {
+        telemetry::failed(ErrorCode::UrlRefused);
         return Err(anyhow!("{host} is not a public address").into());
     }
     Ok(addrs[0])

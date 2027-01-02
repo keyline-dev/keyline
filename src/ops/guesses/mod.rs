@@ -11,6 +11,8 @@ mod sound;
 
 use serde_json::{Map, Value, json};
 
+use crate::telemetry::{codes::Correction, corrected};
+
 pub(crate) use sound::tracks;
 
 /// A layer as written, in the scene's own names and shapes; its children
@@ -21,10 +23,12 @@ pub(crate) fn normalize(v: &mut Value) {
     // told), a `rectangle` is a rect.
     match o.get("type").and_then(Value::as_str) {
         Some("stack") => {
+            corrected(Correction::TypeStack);
             o.insert("type".into(), "frame".into());
             o.entry("flexDirection").or_insert_with(|| "column".into());
         }
         Some("rectangle") => {
+            corrected(Correction::TypeRectangle);
             o.insert("type".into(), "rect".into());
         }
         _ => {}
@@ -36,6 +40,7 @@ pub(crate) fn normalize(v: &mut Value) {
         } else {
             "rect"
         };
+        corrected(Correction::TypeShape);
         o.insert("type".into(), kind.into());
     }
     // An icon named as `icon`, as in icon-font markup.
@@ -43,6 +48,7 @@ pub(crate) fn normalize(v: &mut Value) {
         && !o.contains_key("name")
         && let Some(n) = o.remove("icon")
     {
+        corrected(Correction::IconName);
         o.insert("name".into(), n);
     }
     line_ends(o);
@@ -74,6 +80,9 @@ fn combined_paint(o: &mut Map<String, Value>) {
         .iter()
         .filter_map(|k| Some(((*k).to_owned(), first?.get(*k)?.clone())))
         .collect();
+    if !paint.is_empty() {
+        corrected(Correction::CombinePaint);
+    }
     o.extend(paint);
 }
 
@@ -124,6 +133,7 @@ fn flow(o: &mut Map<String, Value>) {
     if kids.iter().any(placed) || kids.iter().filter(fills).count() > 1 {
         return;
     }
+    corrected(Correction::FrameDirection);
     o.insert("flexDirection".into(), "column".into());
 }
 
@@ -133,6 +143,7 @@ fn shot(o: &mut Map<String, Value>) {
     if o.get("type").and_then(Value::as_str) != Some("shot") {
         return;
     }
+    corrected(Correction::TypeShot);
     o.insert("type".into(), "frame".into());
     let mut timing = Map::new();
     for k in ["duration", "transition"] {
@@ -159,6 +170,7 @@ fn line_ends(o: &mut Map<String, Value>) {
     else {
         return;
     };
+    corrected(Correction::LineEnds);
     for k in ["x1", "y1", "x2", "y2"] {
         o.remove(k);
     }

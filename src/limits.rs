@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::scene::{Scene, Size};
+use crate::telemetry::{Coded as _, codes::ErrorCode};
 
 /// The limits, from the command line; 0 means none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,8 @@ impl Limits {
             Some(s) if self.megapixels > 0 => Err(format!(
                 "size {}: {}×{} is over the limit of {most} megapixels; make it smaller, or start keyline with a higher --max-megapixels",
                 s.id, s.width, s.height
-            )),
+            ))
+            .code(ErrorCode::OverLimit),
             _ => Ok(()),
         }
     }
@@ -66,7 +68,8 @@ impl Limits {
             return Err(format!(
                 "{n} rows is over the limit of {}; split them over several renders, or start keyline with a higher --max-rows",
                 self.rows
-            ));
+            ))
+            .code(ErrorCode::OverLimit);
         }
         Ok(())
     }

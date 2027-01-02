@@ -8,6 +8,7 @@
 use serde_json::{Map, Value};
 
 use crate::scene::{Kind, Layer, Scene};
+use crate::telemetry::{self, Coded as _, codes::ErrorCode};
 
 /// Components may place components, this many levels deep.
 const MAX_DEPTH: usize = 8;
@@ -55,14 +56,18 @@ fn instances(scene: &Scene, u: &Layer, depth: usize) -> Result<Vec<Layer>, Strin
             u.id
         ));
     }
-    let template = scene.components.get(component).ok_or_else(|| {
-        let known: Vec<&str> = scene.components.keys().map(String::as_str).collect();
-        format!(
-            "{}: unknown component {component}; components: {}",
-            u.id,
-            known.join(", ")
-        )
-    })?;
+    let template = scene
+        .components
+        .get(component)
+        .ok_or_else(|| {
+            let known: Vec<&str> = scene.components.keys().map(String::as_str).collect();
+            format!(
+                "{}: unknown component {component}; components: {}",
+                u.id,
+                known.join(", ")
+            )
+        })
+        .code(ErrorCode::UnknownComponent)?;
     // The use layer's own fields, minus what makes it a use, go on each root.
     let mut own = match serde_json::to_value(u).map_err(|e| e.to_string())? {
         Value::Object(o) => o,
@@ -94,6 +99,7 @@ fn instances(scene: &Scene, u: &Layer, depth: usize) -> Result<Vec<Layer>, Strin
             let mut v = template.clone();
             fill(&mut v, p);
             if let Some(name) = unfilled(&v, &scene.tokens) {
+                telemetry::failed(ErrorCode::UnknownToken);
                 let names = |keys: Vec<&String>| {
                     let k: Vec<&str> = keys.into_iter().map(String::as_str).collect();
                     if k.is_empty() {
@@ -130,7 +136,7 @@ fn instances(scene: &Scene, u: &Layer, depth: usize) -> Result<Vec<Layer>, Strin
                 }
             }
             name(&mut v, &root);
-            crate::ops::parse_layer(&v)
+            telemetry::again(|| crate::ops::parse_layer(&v))
                 .map_err(|e| format!("{} (component {component}): {e}", u.id))
         })
         .collect()
@@ -236,7 +242,7 @@ pub fn detach(scene: &mut Scene, id: &str) -> Result<(), String> {
     if go(&snapshot, &mut scene.layers, id)? {
         Ok(())
     } else {
-        Err(format!("no use layer {id}"))
+        Err(format!("no use layer {id}")).code(ErrorCode::UnknownLayer)
     }
 }
 

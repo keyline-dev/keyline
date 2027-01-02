@@ -6,12 +6,13 @@ use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 
 use super::audio::Source;
 use crate::scene::{Scene, Size};
+use crate::telemetry::{self, Stage};
 use crate::watch::Watch;
 
 /// A video container and codec.
@@ -386,6 +387,7 @@ fn encode_once(
             cmd.args(["-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]);
         }
     }
+    let started = Instant::now();
     let mut child = cmd
         .arg(&out)
         .stdin(Stdio::piped())
@@ -407,6 +409,7 @@ fn encode_once(
         drop(stdin);
         fed
     })?;
+    telemetry::took(Stage::Encode, started.elapsed());
     watch.check()?;
     if !done.status.success() {
         let why = String::from_utf8_lossy(&done.stderr);

@@ -83,6 +83,7 @@ pub fn check(s: IconSet, name: &str) -> Result<(), String> {
         .collect();
     close.sort_unstable_by_key(|k| (k.len(), *k));
     close.truncate(8);
+    crate::telemetry::failed(crate::telemetry::codes::ErrorCode::UnknownIcon);
     Err(if close.is_empty() {
         format!("no {s} icon {name}")
     } else {

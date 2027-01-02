@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::scene::{Layer, Scene, check_keys};
+use crate::telemetry::codes::{Correction, ErrorCode};
+use crate::telemetry::{self, Coded as _};
 
 pub(crate) use guesses::dollar::hints as dollar_hints;
 pub(crate) use guesses::normalize;
@@ -150,6 +152,11 @@ fn share(next: &mut Scene, shared: Shared) -> Result<(), String> {
             return Err(format!("component {name} must be a layer object"));
         }
         guesses::dollar::whole(&mut c, &next.tokens);
+        // Kept as written and read each time it's placed: only this first
+        // reading counts its corrections.
+        if telemetry::recording() {
+            normalize(&mut c.clone());
+        }
         next.components.insert(name, c);
     }
     crate::reuse::tokens::rebind(next, &changed)
@@ -180,10 +187,7 @@ pub fn add_layers(
         };
         // Where among its parent's children, from 0 (CSS `order` reads as
         // it): on top, or last in a stack, when not given.
-        let index = match v
-            .as_object_mut()
-            .and_then(|o| o.remove("index").or_else(|| o.remove("order")))
-        {
+        let index = match v.as_object_mut().and_then(take_index) {
             None | Some(Value::Null) => None,
             Some(i) => Some(
                 i.as_u64()
@@ -193,11 +197,7 @@ pub fn add_layers(
         };
         guesses::dollar::whole(&mut v, &next.tokens);
         crate::reuse::tokens::bind(&mut v, &next.tokens).map_err(at)?;
-        let mut layer = parse_layer(&v).map_err(|e| match culprit(&v) {
-            // A layer inside it is at fault: name it, with its own error.
-            Some((path, c, e)) => at(format!("{path}: {}", blame_token(c, e))),
-            None => at(blame_token(&v, e)),
-        })?;
+        let mut layer = parse_layer(&v).map_err(|e| at(blame(&v, e)))?;
         resolve_assets(&mut layer, &next.assets);
         reserve_ids(&layer, &mut taken);
         parsed.push((i, parent, index, layer));
@@ -211,16 +211,40 @@ pub fn add_layers(
             None => &mut next.layers,
             Some(p) => match find_frame(&mut next.layers, &p) {
                 Some(children) => children,
-                None => return Err(at(format!("no frame with id {p}"))),
+                None => {
+                    return Err(at(format!("no frame with id {p}"))).code(ErrorCode::UnknownLayer);
+                }
             },
         };
         let at = index.map_or(list.len(), |i| i.min(list.len()));
+        telemetry::layers_added([&layer]);
         list.insert(at, layer);
     }
     next.validate()?;
     next.version += 1;
     *scene = next;
     Ok(added)
+}
+
+/// A raw layer's `index`, taken out of it: CSS `order` reads as it.
+fn take_index(o: &mut Map<String, Value>) -> Option<Value> {
+    o.remove("index").or_else(|| {
+        let order = o.remove("order");
+        if order.is_some() {
+            telemetry::corrected(Correction::OrderAsIndex);
+        }
+        order
+    })
+}
+
+/// What to say when raw layer `v` doesn't parse, for `e`: the layer inside
+/// it at fault, when there is one, by name and with its own error.
+fn blame(v: &Value, e: String) -> String {
+    // Its layers are read again here.
+    telemetry::again(|| match culprit(v) {
+        Some((path, c, e)) => format!("{path}: {}", blame_token(c, e)),
+        None => blame_token(v, e),
+    })
 }
 
 /// The innermost child of raw layer `v` that doesn't parse: its path
@@ -254,11 +278,13 @@ pub fn update_layers(scene: &mut Scene, shared: Shared, ops: &[Op]) -> Result<Ve
     for (i, op) in ops.iter().enumerate() {
         let at = |e: String| format!("ops[{i}]: {e}");
         if usize::from(op.delete) + usize::from(op.set.is_some()) + usize::from(op.detach) != 1 {
-            return Err(at("give exactly one of set, delete or detach".into()));
+            return Err(at("give exactly one of set, delete or detach".into()))
+                .code(ErrorCode::BadOperation);
         }
         if op.detach {
             let Target::Id { id } = &op.target else {
-                return Err(at("detach needs {id} of a use layer".into()));
+                return Err(at("detach needs {id} of a use layer".into()))
+                    .code(ErrorCode::BadOperation);
             };
             crate::reuse::components::detach(&mut next, id).map_err(at)?;
             changed.push(id.clone());
@@ -268,7 +294,8 @@ pub fn update_layers(scene: &mut Scene, shared: Shared, ops: &[Op]) -> Result<Ve
             let set = op
                 .set
                 .as_ref()
-                .ok_or_else(|| at("the scene can only be set".into()))?;
+                .ok_or_else(|| at("the scene can only be set".into()))
+                .code(ErrorCode::BadOperation)?;
             scene_set::set_scene(&mut next, set).map_err(at)?;
             changed.push("scene".into());
             continue;
@@ -281,7 +308,8 @@ pub fn update_layers(scene: &mut Scene, shared: Shared, ops: &[Op]) -> Result<Ve
         if let Some(set) = &op.set
             && let Some(k) = ["id", "type"].iter().find(|k| set.contains_key(**k))
         {
-            return Err(at(format!("can't set {k}; delete and re-add instead")));
+            return Err(at(format!("can't set {k}; delete and re-add instead")))
+                .code(ErrorCode::BadOperation);
         }
         // The tree itself: new children, or a move to another frame or
         // place. Any other fields in the same set apply after.
@@ -292,14 +320,14 @@ pub fn update_layers(scene: &mut Scene, shared: Shared, ops: &[Op]) -> Result<Ve
                 .any(|k| set.contains_key(*k))
         {
             let Target::Id { id } = &op.target else {
-                return Err(at("children, parent and index need {id}".into()));
+                return Err(at("children, parent and index need {id}".into()))
+                    .code(ErrorCode::BadOperation);
             };
             let mut set = set.clone();
             if let Some(kids) = set.remove("children") {
                 tree::set_children(&mut next, id, kids).map_err(at)?;
             }
-            // CSS `order` reads as `index`.
-            let index = set.remove("index").or_else(|| set.remove("order"));
+            let index = take_index(&mut set);
             let parent = set.remove("parent");
             if parent.is_some() || index.is_some() {
                 tree::move_layer(&mut next, id, parent, index).map_err(at)?;
@@ -323,7 +351,7 @@ pub fn update_layers(scene: &mut Scene, shared: Shared, ops: &[Op]) -> Result<Ve
         let before = changed.len();
         apply(&mut next.layers, op, &next.tokens, &mut changed).map_err(at)?;
         if changed.len() == before {
-            return Err(at(format!("no layer with {}", op.target)));
+            return Err(at(format!("no layer with {}", op.target))).code(ErrorCode::UnknownLayer);
         }
     }
     next.validate()?;
@@ -336,6 +364,7 @@ pub fn update_layers(scene: &mut Scene, shared: Shared, ops: &[Op]) -> Result<Ve
 /// layer inside it that has that role.
 fn recompose(scene: &mut Scene, name: &str, role: Option<&str>, op: &Op) -> Result<(), String> {
     let unknown = |scene: &Scene| {
+        telemetry::failed(ErrorCode::UnknownComponent);
         let known: Vec<&str> = scene.components.keys().map(String::as_str).collect();
         format!("no component {name}; components: {}", known.join(", "))
     };
@@ -360,10 +389,17 @@ fn recompose(scene: &mut Scene, name: &str, role: Option<&str>, op: &Op) -> Resu
     }
     let slot = match role {
         None => root,
-        Some(r) => find(root, r).ok_or_else(|| format!("no role {r} in component {name}"))?,
+        Some(r) => find(root, r)
+            .ok_or_else(|| format!("no role {r} in component {name}"))
+            .code(ErrorCode::UnknownLayer)?,
     };
     match &op.set {
-        Some(set) => merge_patch(slot, &Value::Object(set.clone())),
+        Some(set) => {
+            if telemetry::recording() {
+                guesses::fields(&mut set.clone(), None);
+            }
+            merge_patch(slot, &Value::Object(set.clone()));
+        }
         None => *slot = Value::Null,
     }
     // A deleted inner layer leaves a null in its parent's children.
@@ -390,7 +426,8 @@ fn restyle(scene: &mut Scene, name: &str, op: &Op) -> Result<(), String> {
             .styles
             .remove(name)
             .map(drop)
-            .ok_or_else(|| format!("no style {name}")),
+            .ok_or_else(|| format!("no style {name}"))
+            .code(ErrorCode::UnknownStyle),
         Some(set) => {
             let mut v = Value::Object(scene.styles.remove(name).unwrap_or_default());
             let mut set = Value::Object(set.clone());
@@ -434,7 +471,8 @@ fn apply(
                 crate::reuse::tokens::bind(&mut v, tokens)
                     .map_err(|e| format!("{}: {e}", layers[i].id))?;
                 layers[i] = parse_layer(&v)
-                    .map_err(|e| format!("{}: {}", layers[i].id, blame_token(&v, e)))?;
+                    .map_err(|e| telemetry::again(|| blame_token(&v, e)))
+                    .map_err(|e| format!("{}: {e}", layers[i].id))?;
             }
         }
         if let Some(children) = layers[i].kind.children_mut() {
@@ -449,8 +487,10 @@ fn apply(
 pub(crate) fn parse_layer(v: &Value) -> Result<Layer, String> {
     let mut v = v.clone();
     normalize(&mut v);
-    let mut layer: Layer = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
-    check_keys(&v, &layer)?;
+    let mut layer: Layer = serde_json::from_value(v.clone())
+        .map_err(|e| e.to_string())
+        .code(ErrorCode::BadValue)?;
+    check_keys(&v, &layer).code(ErrorCode::UnknownField)?;
     layer.own_defaults = if layer.style.is_some() {
         explicit_defaults(&v, &layer)
     } else {

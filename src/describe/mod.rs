@@ -38,6 +38,8 @@ use skia_safe::Pixmap;
 use crate::layout::{Placed, Rect, layout};
 use crate::render::{image_scale, render_image};
 use crate::scene::{Fit, Kind, Position, Scene};
+use crate::telemetry::codes::{ErrorCode, Warning};
+use crate::telemetry::{self, Coded as _};
 
 use contrast::contrast;
 use group::{grouped, named, shown};
@@ -61,7 +63,8 @@ pub fn describe(
                 .sizes
                 .iter()
                 .find(|s| s.id == id)
-                .ok_or_else(|| format!("no size {id}"))?,
+                .ok_or_else(|| format!("no size {id}"))
+                .code(ErrorCode::UnknownSize)?,
         ],
         None => scene.sizes.iter().collect(),
     };
@@ -214,6 +217,7 @@ fn check(
         let used = used_strings(scene);
         for (id, a) in &scene.assets {
             if used.contains(id.as_str()) && !dir.join(&a.sha256).is_file() {
+                telemetry::warned(Warning::MissingAsset);
                 let _ = writeln!(
                     out,
                     "asset {id} !missing from the store; add it again with asset_add"
@@ -385,6 +389,7 @@ fn line(
     }
     // What an adaptive layout picked here: a stack's direction, a firstFit's child.
     if let Some((w, h)) = p.overflow {
+        telemetry::warned(Warning::Overflow);
         let _ = write!(out, " !overflow needs {}×{}", n(w), n(h));
         if let Some(why) = &p.cause {
             let _ = write!(out, " ({why})");
@@ -417,12 +422,14 @@ fn line(
                 // Text that doesn't fit its box, cut or not: one marker.
                 // Cut at `maxLines`, the fix is more lines or a wider box.
                 if fit.truncated && max_lines.is_some_and(|m| fit.lines >= m) {
+                    telemetry::warned(Warning::Truncated);
                     let _ = write!(out, " !truncated at maxLines {}", fit.lines);
                     // With a height too, text shrinks to fit before it's cut.
                     if l.height.is_none() {
                         out.push_str(" (a height lets it shrink instead)");
                     }
                 } else if fit.truncated || fit.overflow {
+                    telemetry::warned(Warning::Truncated);
                     let _ = write!(
                         out,
                         " !truncated needs {}×{} (one line: {} wide)",
@@ -438,6 +445,7 @@ fn line(
                 (&p.text, crate::text::Text::of(l, p.k), clip.quiet)
                 && let Some((word, wide)) = t.broken_word(para)
             {
+                telemetry::warned(Warning::Breaks);
                 let _ = write!(out, " !breaks \"{word}\" (needs {} wide)", n(wide.ceil()));
             }
             // What the platform's bars would cover: the letters, where
@@ -445,6 +453,7 @@ fn line(
             let letters = overlap::mapped(m, ink(p).unwrap_or(r));
             // How far its letters reach under each bar, so the fix is one move.
             if let Some(safe) = checks.safe.filter(|safe| !contains(*safe, letters)) {
+                telemetry::warned(Warning::Unsafe);
                 out.push_str(" !unsafe");
                 for (side, px) in [
                     ("top", safe.y - letters.y),
@@ -458,6 +467,7 @@ fn line(
                 }
             }
             if let Some(others) = checks.overlaps.get(l.id.as_str()).filter(|_| !clip.quiet) {
+                telemetry::warned(Warning::Overlaps);
                 let _ = write!(out, " !overlaps {}", others.join(","));
             }
             if let Some(by) = checks.covers.get(l.id.as_str()) {
@@ -465,17 +475,20 @@ fn line(
                     .iter()
                     .map(|(who, share)| format!("{who} {}%", (share * 100.0).round().max(1.0)))
                     .collect();
+                telemetry::warned(Warning::Covered);
                 let _ = write!(out, " !covered by {}", by.join(", "));
             }
             for (left, right) in crate::render::leader_clashes(p) {
                 let short: String = left.chars().take(20).collect();
                 let more = if short.len() < left.len() { "…" } else { "" };
+                telemetry::warned(Warning::Leader);
                 let _ = write!(out, " !leader \"{short}{more}\" meets \"{right}\"");
             }
             if let (Some(backdrop), Some(ink)) = (&checks.backdrop, ink(p))
                 && let Some((ratio, min)) =
                     contrast(p, ink, (backdrop, checks.through.as_ref()), (opacity, m))
             {
+                telemetry::warned(Warning::Contrast);
                 let _ = write!(out, " warn contrast {ratio:.1}:1 (WCAG {min})");
             }
         }
@@ -572,22 +585,28 @@ fn line(
     // hides nothing.
     if clip.quiet || clip.cut {
     } else if intersect(shown, visible).is_none() && !matches!(l.kind, Kind::Spacer { .. }) {
+        telemetry::warned(Warning::Hidden);
         out.push_str(" !hidden");
     } else if let Some(r) = text_cut(p, m, visible) {
         if let Some(cut) = clip.cut(r) {
+            telemetry::warned(Warning::Clipped);
             out.push_str(&cut);
         }
     } else if let Some(cut) = &cut_here {
+        telemetry::warned(Warning::Clipped);
         out.push_str(cut);
     } else if let Some(cut) = motion_cut(p, shown, &clip) {
+        telemetry::warned(Warning::Clipped);
         // Whole at rest, cut while it moves: said with when.
         out.push_str(&cut);
     } else if let Some(by) = clip.by.iter().find(|b| **b != "canvas")
         && shadow_cut(p, visible)
     {
+        telemetry::warned(Warning::ShadowClipped);
         let _ = write!(out, " warn shadow clipped by {by}");
     }
     if !out.contains(" !hidden") && !checks.masks.contains(&l.id) && invisible::paints_nothing(l) {
+        telemetry::warned(Warning::Invisible);
         out.push_str(" warn invisible (no visible fill or stroke)");
     }
     // An unnamed text's words, when there's something to fix or judge.

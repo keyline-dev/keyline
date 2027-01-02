@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use crate::telemetry::codes::ErrorCode;
+
 /// How to install ffmpeg on this system. Windows gives a new PATH only to
 /// programs started after the install.
 pub const INSTALL: &str = if cfg!(target_os = "macos") {
@@ -26,6 +28,7 @@ pub const INSTALL: &str = if cfg!(target_os = "macos") {
 
 /// What to say when a call needs ffmpeg and there is none.
 fn missing() -> String {
+    crate::telemetry::failed(ErrorCode::NoFfmpeg);
     format!(
         "video needs ffmpeg: install it ({INSTALL}) or pass --ffmpeg <path>; stills, apng and gif work without it"
     )

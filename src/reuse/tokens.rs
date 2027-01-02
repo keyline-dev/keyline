@@ -176,6 +176,7 @@ fn replace(
 }
 
 fn unknown(name: &str, tokens: &BTreeMap<String, Value>) -> String {
+    crate::telemetry::failed(crate::telemetry::codes::ErrorCode::UnknownToken);
     let known: Vec<&str> = tokens.keys().map(String::as_str).collect();
     if known.is_empty() {
         format!("unknown token {}; add it under tokens", braced(name))

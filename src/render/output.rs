@@ -9,6 +9,7 @@ use skia_safe::{EncodedImageFormat, Image, surfaces};
 use super::ready::Ready;
 use super::{draw_scene, render_image};
 use crate::scene::{Scene, Size};
+use crate::telemetry::{self, Stage};
 
 /// One cell of a preview sheet: a size of a scene, at rest or at a moment.
 pub struct Cell<'a> {
@@ -96,6 +97,7 @@ fn frame(scene: &Scene, size: &Size, t: Option<f32>, px: f32, assets_dir: &Path)
 }
 
 pub(super) fn encode_png(image: &Image) -> Result<Vec<u8>> {
+    let _encoding = telemetry::stage(Stage::Encode);
     let png = image
         .encode(None, EncodedImageFormat::PNG, None)
         .ok_or_else(|| anyhow!("PNG encoding failed"))?;
@@ -181,6 +183,7 @@ pub fn encode(image: &Image, format: Format, quality: u32, max_kb: Option<u32>) 
             return Err(anyhow!("{} isn't a still format", format.ext()));
         }
     };
+    let _encoding = telemetry::stage(Stage::Encode);
     let at = |q: u32| {
         image
             .encode(None, sk, q)
@@ -239,6 +242,8 @@ pub fn encode(image: &Image, format: Format, quality: u32, max_kb: Option<u32>) 
 /// # Errors
 /// Missing assets.
 pub fn render_pdf(pages: &[(&Scene, &Size)], assets_dir: &Path, quality: u32) -> Result<Vec<u8>> {
+    // Drawing the pages is timed as drawing; the rest writes the file.
+    let _encoding = telemetry::stage(Stage::Encode);
     let mut out = Vec::new();
     // Opaque photos go in as JPEG at `quality`, not lossless.
     let meta = skia_safe::pdf::Metadata {

@@ -20,6 +20,7 @@ pub mod scene;
 pub mod server;
 pub mod shapes;
 pub mod store;
+pub mod telemetry;
 pub mod text;
 pub mod turns;
 pub mod video;

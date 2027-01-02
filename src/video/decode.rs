@@ -13,6 +13,7 @@ use anyhow::{Result, anyhow};
 use skia_safe::{AlphaType, ColorType, Data, Image, ImageInfo, images};
 
 use super::probe;
+use crate::telemetry::{self, Stage};
 
 /// One clip frame a drawing needs: the clip's asset file, the moment in
 /// the clip, and the raster key it's drawn from.
@@ -220,6 +221,7 @@ impl Clips {
     /// # Errors
     /// No ffmpeg, or a clip that can't be decoded.
     pub fn frames(&mut self, needed: &[Needed]) -> Result<HashMap<String, Image>> {
+        let _decoding = telemetry::stage(Stage::Decode);
         let mut out = HashMap::new();
         for n in needed {
             let index = (n.time * self.fps + 1e-3).floor().max(0.0) as usize;

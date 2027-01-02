@@ -4,11 +4,14 @@
 
 use serde_json::{Map, Value, json};
 
-/// Renames `from` to `to` unless `to` is already given.
-pub(super) fn rename(o: &mut Map<String, Value>, from: &str, to: &str) {
+use crate::telemetry::{codes::Correction, corrected};
+
+/// Renames `from` to `to`, the guess `as_what`, unless `to` is already given.
+pub(super) fn rename(o: &mut Map<String, Value>, from: &str, to: &str, as_what: Correction) {
     if !o.contains_key(to)
         && let Some(v) = o.remove(from)
     {
+        corrected(as_what);
         o.insert(to.into(), v);
     }
 }
@@ -21,10 +24,10 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
         ("fills", "fill"),
         ("strokes", "stroke"),
         ("shadows", "shadow"),
-        ("cornerRadius", "borderRadius"),
     ] {
-        rename(o, from, to);
+        rename(o, from, to, Correction::PluralName);
     }
+    rename(o, "cornerRadius", "borderRadius", Correction::CornerRadius);
     // A shape's or frame's color is its fill; text and icons keep `color`.
     // A line's color and width are its stroke's; SVG's strokeWidth too.
     if kind == Some("line") || (kind != Some("icon") && o.contains_key("strokeWidth")) {
@@ -42,6 +45,12 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
             // An object, or a list of strokes, is left as written.
             Some(other) => other,
         };
+        if color.is_some() {
+            corrected(Correction::LineColor);
+        }
+        if width.is_some() {
+            corrected(Correction::StrokeWidth);
+        }
         if let Value::Object(m) = &mut s {
             if let Some(c) = color {
                 m.entry("color").or_insert(c);
@@ -56,13 +65,13 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
     }
     let own_color = matches!(kind, Some("text" | "icon") | None);
     if !own_color {
-        rename(o, "color", "fill");
+        rename(o, "color", "fill", Correction::ColorAsFill);
     }
     for from in ["backgroundColor", "background"] {
         if kind == Some("text") {
-            rename(o, from, "highlight");
+            rename(o, from, "highlight", Correction::Background);
         } else {
-            rename(o, from, "fill");
+            rename(o, from, "fill", Correction::Background);
         }
     }
     // A `layout` word for the stack's direction (`stack` stacks down);
@@ -74,18 +83,24 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
             _ => None,
         };
         if let Some(d) = dir {
+            corrected(Correction::LayoutWord);
             o.remove("layout");
             o.entry("flexDirection").or_insert_with(|| d.into());
         }
     }
-    rename(o, "warp", "bend");
+    rename(o, "warp", "bend", Correction::Warp);
     // CSS `overflow` is Figma's clipsContent.
     if let Some(v) = o.remove("overflow") {
+        corrected(Correction::Overflow);
         o.entry("clipsContent").or_insert((v != "visible").into());
     }
     // CSS `display`: flex is a row unless told, none is hidden; others are
     // dropped (a grid is made by its templates).
-    match o.remove("display").as_ref().and_then(Value::as_str) {
+    let display = o.remove("display");
+    if display.is_some() {
+        corrected(Correction::Display);
+    }
+    match display.as_ref().and_then(Value::as_str) {
         Some("flex" | "inline-flex") => {
             o.entry("flexDirection").or_insert_with(|| "row".into());
         }
@@ -94,8 +109,11 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
         }
         _ => {}
     }
-    if o.remove("visible").is_some_and(|v| v == false) {
-        o.entry("hidden").or_insert(true.into());
+    if let Some(v) = o.remove("visible") {
+        corrected(Correction::Visible);
+        if v == false {
+            o.entry("hidden").or_insert(true.into());
+        }
     }
     // Priority words, and CSS flex-shrink 0 (keep the size): give way last.
     if let Some(Value::String(p)) = o.get("layoutPriority") {
@@ -104,17 +122,19 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
             "high" => 1,
             _ => 0,
         };
+        corrected(Correction::PriorityWord);
         o.insert("layoutPriority".into(), n.into());
     }
-    if let Some(s) = o.remove("flexShrink")
-        && s == 0
-    {
-        o.entry("layoutPriority").or_insert(1.into());
+    if let Some(s) = o.remove("flexShrink") {
+        corrected(Correction::FlexShrink);
+        if s == 0 {
+            o.entry("layoutPriority").or_insert(1.into());
+        }
     }
     // A spacer's minimum is its length along the stack.
     if kind == Some("spacer") {
         for from in ["minHeight", "minWidth"] {
-            rename(o, from, "minLength");
+            rename(o, from, "minLength", Correction::SpacerMin);
         }
     }
     if kind == Some("video") {
@@ -122,15 +142,18 @@ pub(super) fn fields(o: &mut Map<String, Value>, kind: Option<&str>) {
     }
     // `flex: 1` on a child: its share of the free space.
     if let Some(n) = o.remove("flex") {
+        corrected(Correction::Flex);
         o.entry("flexGrow").or_insert(n);
     }
     if let Some(w) = o.get("fontWeight").and_then(weight) {
+        corrected(Correction::FontWeightWord);
         o.insert("fontWeight".into(), w.into());
     }
     for k in ["alignItems", "justifyContent", "alignSelf"] {
         if let Some(Value::String(s)) = o.get_mut(k)
             && matches!(s.as_str(), "start" | "end")
         {
+            corrected(Correction::AlignStartEnd);
             *s = format!("flex-{s}");
         }
     }
@@ -167,10 +190,14 @@ fn weight(v: &Value) -> Option<u32> {
 /// A keyframe track in GSAP's words: `x`/`y`, `rotation`, `drawSVG`; After
 /// Effects' `trimPath`; a `counter`.
 fn track(a: &mut Map<String, Value>) {
-    rename(a, "rotation", "rotate");
-    rename(a, "drawSVG", "draw");
-    rename(a, "trimPath", "draw");
-    rename(a, "counter", "count");
+    for (from, to) in [
+        ("rotation", "rotate"),
+        ("drawSVG", "draw"),
+        ("trimPath", "draw"),
+        ("counter", "count"),
+    ] {
+        rename(a, from, to, Correction::TrackName);
+    }
     if a.contains_key("translate") {
         return;
     }
@@ -178,6 +205,7 @@ fn track(a: &mut Map<String, Value>) {
     if x.is_none() && y.is_none() {
         return;
     }
+    corrected(Correction::TrackXy);
     let zero = json!(0);
     let pair = |x: &Value, y: &Value| json!([x, y]);
     let translate = match (x.as_ref(), y.as_ref()) {

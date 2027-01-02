@@ -12,9 +12,12 @@ mod template;
 use std::sync::Arc;
 
 use rmcp::{
-    RoleServer, ServerHandler,
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    ErrorData, RoleServer, ServerHandler,
+    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        ServerCapabilities, ServerConfig,
+    },
     service::RequestContext,
     tool, tool_handler, tool_router,
 };
@@ -25,6 +28,8 @@ use crate::gpu::Backend;
 use crate::ops;
 use crate::scene::Scene;
 use crate::store::Store;
+use crate::telemetry;
+use crate::telemetry::codes::{ErrorCode, Hint, Tool};
 
 pub use args::{
     AssetAddArgs, LayerAddArgs, LayerUpdateArgs, RenderArgs, SceneCreateArgs, SceneDescribeArgs,
@@ -153,6 +158,7 @@ roughness}. Shadow: {x, y, blur, spread, color, inset}. Mask: a gradient, shape 
             Ok(f) => f,
             Err(e) => return reply(Err(e)),
         };
+        telemetry::operations(a.layers.len());
         let edit = self
             .edit(&a.scene_id, move |s| {
                 ops::add_layers(
@@ -191,6 +197,7 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
             Ok(f) => f,
             Err(e) => return reply(Err(e)),
         };
+        telemetry::operations(a.ops.len());
         // Changed tokens are named too, so a tokens-only edit says what it did.
         let token_names: Vec<String> = a
             .tokens
@@ -228,7 +235,7 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
             let viewed = blocking(move || server.view_impl(&scene, &asset)).await;
             return match viewed.and_then(|r| r) {
                 Ok(content) => CallToolResult::success(content),
-                Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+                Err(e) => refusal(e),
             };
         }
         let scene = self.store.load(&a.scene_id).map_err(err);
@@ -262,7 +269,7 @@ drawn; maxKB lowers quality to fit. preview adds a small image of all sizes.",
     ) -> CallToolResult {
         match self.render_for(a, &client).await {
             Ok((content, _)) => CallToolResult::success(content),
-            Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+            Err(e) => refusal(e),
         }
     }
 
@@ -288,6 +295,23 @@ drawn; maxKB lowers quality to fit. preview adds a small image of all sizes.",
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Server {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let tool = Tool::named(&request.name);
+        let call = self
+            .tool_router
+            .call(ToolCallContext::new(self, request, context));
+        telemetry::call(tool, call, |reply| match reply {
+            Ok(CallToolResponse::Complete(r)) => r.is_error != Some(true),
+            Ok(_) => true,
+            Err(_) => false,
+        })
+        .await
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             // Not `Implementation::from_build_env`, which names rmcp itself.
@@ -331,13 +355,16 @@ pub(crate) fn notes(raw: &Scene, scene: &Scene) -> String {
         out.push('\n');
         out.push_str(&facts);
     }
-    for hint in crate::ops::dollar_hints(raw)
-        .into_iter()
-        .chain(crate::text::markup::tag_hints(raw))
-        .chain(crate::describe::fill_hints(scene))
-    {
-        out.push('\n');
-        out.push_str(&hint);
+    for (kind, hints) in [
+        (Hint::DollarToken, crate::ops::dollar_hints(raw)),
+        (Hint::TagField, crate::text::markup::tag_hints(raw)),
+        (Hint::TextFill, crate::describe::fill_hints(scene)),
+    ] {
+        telemetry::hinted(kind, hints.len());
+        for hint in hints {
+            out.push('\n');
+            out.push_str(&hint);
+        }
     }
     out
 }
@@ -347,12 +374,12 @@ pub(crate) fn notes(raw: &Scene, scene: &Scene) -> String {
 pub(super) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
-    tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(telemetry::carry(move || {
         let _turn = crate::turns::drawing();
         let out = f();
         crate::photos::report();
         out
-    })
+    }))
     .await
     .map_err(|e| e.to_string())
 }
@@ -360,8 +387,14 @@ pub(super) async fn blocking<T: Send + 'static>(
 fn reply(r: Result<String, String>) -> CallToolResult {
     match r {
         Ok(s) => CallToolResult::success(vec![ContentBlock::text(s)]),
-        Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+        Err(e) => refusal(e),
     }
+}
+
+/// The reply of a call that failed: `e`, one line.
+fn refusal(e: String) -> CallToolResult {
+    telemetry::failed(ErrorCode::Other);
+    CallToolResult::error(vec![ContentBlock::text(e)])
 }
 
 #[expect(clippy::needless_pass_by_value, reason = "shaped for `.map_err(err)`")]
