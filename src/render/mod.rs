@@ -12,6 +12,7 @@ mod mask;
 mod output;
 mod paint;
 mod photos;
+mod ready;
 
 /// The outline a frame's `combine` makes of its children, in layout px.
 pub fn combined(p: &Placed) -> Option<skia_safe::Path> {
@@ -56,6 +57,8 @@ pub fn stroke_ink(p: &Placed) -> Option<skia_safe::Path> {
 #[cfg(test)]
 mod adjust_tests;
 #[cfg(test)]
+mod gpu_tests;
+#[cfg(test)]
 mod paint_tests;
 mod rough;
 mod shape;
@@ -84,6 +87,8 @@ use crate::scene::{BlendMode, Fit, Kind, Layer, Mask, MaskSource, OneOrMany, Sce
 use image::{CENTER, image_rect, svg_image};
 use output::encode_png;
 use paint::{sk_blend, sk_color, sk_rect};
+use photos::Made;
+use ready::Ready;
 
 pub use adjust::colorfulness;
 pub use animated::{animation_dims, each_frame, render_apng, render_gif};
@@ -109,31 +114,23 @@ pub fn render_png(scene: &Scene, size: &Size, px: f32, assets_dir: &Path) -> Res
 }
 
 /// Like [`render_png`] at full size, on `backend`: the GPU when asked for
-/// and available, else the CPU.
+/// and able, else the CPU.
 ///
 /// # Errors
-/// Missing assets, or a GPU present that fails mid-render.
+/// Missing assets.
 pub fn render_png_on(
     scene: &Scene,
     size: &Size,
     assets_dir: &Path,
     backend: Backend,
 ) -> Result<Vec<u8>> {
-    if backend == Backend::Gpu {
+    if backend == Backend::Gpu && gpu::available() {
         let (w, h) = pixel_size(size, 1.0);
-        let drawn = gpu::render(w, h, |canvas| {
-            draw_scene(
-                canvas,
-                scene,
-                size,
-                1.0,
-                assets_dir,
-                false,
-                HashMap::new(),
-                false,
-            )
-        })?;
-        if let Some(image) = drawn {
+        let draw = |canvas: &skia_safe::Canvas, ready: &mut Ready| {
+            draw_scene(canvas, scene, size, 1.0, assets_dir, false, ready, false)
+        };
+        let mut ready = Ready::prepare(draw)?;
+        if let Some(image) = gpu::render(w, h, |canvas| draw(canvas, &mut ready))? {
             return encode_png(&image);
         }
     }
@@ -182,7 +179,7 @@ pub fn render_image_with(
         px,
         assets_dir,
         hide_text,
-        seeded,
+        &mut Ready::with(seeded),
         false,
     )?;
     Ok(surface.image_snapshot())
@@ -200,7 +197,7 @@ fn draw_scene(
     px: f32,
     assets_dir: &Path,
     hide_text: bool,
-    seeded: HashMap<String, Image>,
+    ready: &mut Ready,
     pdf: bool,
 ) -> Result<()> {
     canvas.clear(sk_color(scene.background));
@@ -220,7 +217,7 @@ fn draw_scene(
         px,
         assets_dir,
         hide_text,
-        rasters: seeded,
+        ready,
         mask_layers,
         drawing_mask: false,
         pdf,
@@ -238,8 +235,9 @@ struct Ctx<'a> {
     px: f32,
     assets_dir: &'a Path,
     hide_text: bool,
-    /// Decoded raster assets, so an icon used three times decodes once.
-    rasters: HashMap<String, Image>,
+    /// What's made of its files so far, so an icon used three times is
+    /// rasterized once.
+    ready: &'a mut Ready,
     /// Ids of layers other layers use as masks: drawn only as masks.
     mask_layers: HashSet<String>,
     /// True while drawing a mask layer into another layer's mask.
@@ -410,8 +408,9 @@ impl Ctx<'_> {
                 let d = image_rect(p.rect, aspect, 1.0, Fit::Contain, None, 1.0, CENTER);
                 let pw = (d.w * self.px).ceil().clamp(1.0, MAX_SVG_PX) as u32;
                 let ph = (d.h * self.px).ceil().clamp(1.0, MAX_SVG_PX) as u32;
-                let img =
-                    svg_image(svg.as_bytes(), pw, ph).with_context(|| format!("icon {name}"))?;
+                let img = self.ready.image(&svg, Made::Raster(pw, ph), || {
+                    svg_image(svg.as_bytes(), pw, ph).with_context(|| format!("icon {name}"))
+                })?;
                 let mut paint = Paint::default();
                 paint.set_anti_alias(true);
                 canvas.draw_image_rect_with_sampling_options(

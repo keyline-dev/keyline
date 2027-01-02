@@ -72,16 +72,20 @@ impl Ctx<'_> {
     }
 
     pub(super) fn image(&mut self, id: &str, a: &Asset, drawn: Rect) -> Result<Image> {
-        if let Some(img) = self.rasters.get(id) {
+        if let Some(img) = self.ready.photos.get(id) {
             return Ok(img.clone());
         }
         // An SVG is rasterized at its on-screen pixel size so icons stay sharp.
         let px = |v: f32| (v * self.px).ceil().clamp(1.0, MAX_SVG_PX) as u32;
-        let svg_px = a.svg.then(|| (px(drawn.w), px(drawn.h)));
-        let img = open(id, a, self.assets_dir, svg_px, self.pdf)?;
-        if !a.svg {
-            self.rasters.insert(id.to_owned(), img.clone());
+        if a.svg {
+            let (w, h) = (px(drawn.w), px(drawn.h));
+            return self.ready.image(id, Made::Raster(w, h), || {
+                open(id, a, self.assets_dir, Some((w, h)), self.pdf)
+            });
         }
+        self.ready.making(id);
+        let img = open(id, a, self.assets_dir, None, self.pdf)?;
+        self.ready.photos.insert(id.to_owned(), img.clone());
         Ok(img)
     }
 }
