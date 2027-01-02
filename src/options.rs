@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 
 use crate::gpu::Backend;
+use crate::limits::Limits;
 
 /// What `--help` prints: every flag.
 pub const HELP: &str = "keyline-mcp: a design engine for AI agents: images and video at every size,
@@ -37,6 +38,10 @@ Options:
   --photo-cache <MB>      Memory for decoded images, so a photo is decoded once
                           for all sizes, checks and renders; the least recently
                           used go first (default: 512; 0: keep none)
+  --max-megapixels <n>    The biggest canvas a size may have (default: 150)
+  --max-rows <n>          The most rows one render may have (default: 1000)
+  --timeout <s>           The longest one render may take (default: 3600)
+                          0 turns any of these three limits off
   -h, --help              Print this help
 
 render:
@@ -81,6 +86,8 @@ pub struct Options {
     pub encoder: Option<String>,
     /// `--jobs`: things drawn at once (default: one per core).
     pub jobs: Option<usize>,
+    /// `--max-megapixels`, `--max-rows` and `--timeout`.
+    pub limits: Limits,
     /// `--photo-cache`: MB of decoded images to keep (default
     /// [`crate::render::DEFAULT_PHOTO_CACHE_MB`]; 0: none).
     pub photo_cache: Option<usize>,
@@ -176,6 +183,9 @@ impl Options {
                     }
                     o.jobs = Some(n);
                 }
+                "--max-megapixels" => o.limits.megapixels = number(flag, &value()?)?,
+                "--max-rows" => o.limits.rows = number(flag, &value()?)?,
+                "--timeout" => o.limits.timeout = number(flag, &value()?)?,
                 "--photo-cache" => o.photo_cache = Some(number(flag, &value()?)?),
                 "--out" => o.out = Some(value()?.into()),
                 "--size" => o.sizes.push(value()?),
@@ -231,6 +241,10 @@ mod tests {
             "software",
             "--jobs",
             "3",
+            "--max-megapixels=20",
+            "--max-rows",
+            "0",
+            "--timeout=60",
             "--photo-cache=64",
             "--folder",
             "/a",
@@ -242,6 +256,8 @@ mod tests {
         assert_eq!(o.renderer, Backend::Cpu);
         assert_eq!(o.ffmpeg, Some("/bin/ffmpeg".into()));
         assert_eq!(o.encoder.as_deref(), Some("software"));
+        let limits = (o.limits.megapixels, o.limits.rows, o.limits.timeout);
+        assert_eq!(limits, (20, 0, 60));
         assert_eq!((o.jobs, o.photo_cache), (Some(3), Some(64)));
         assert_eq!(o.folders, [PathBuf::from("/a")]);
         assert!(o.no_motion && !o.help);
@@ -290,6 +306,14 @@ mod tests {
     fn help_states_the_defaults_in_use() {
         let mb = crate::render::DEFAULT_PHOTO_CACHE_MB;
         assert!(HELP.contains(&format!("(default: {mb}; 0: keep none)")));
+        let l = Limits::default();
+        for (flag, n) in [
+            ("canvas a size may have", u64::from(l.megapixels)),
+            ("rows one render may have", l.rows as u64),
+            ("longest one render may take", l.timeout),
+        ] {
+            assert!(HELP.contains(&format!("{flag} (default: {n})")), "{flag}");
+        }
     }
 
     #[test]

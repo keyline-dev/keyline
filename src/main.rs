@@ -4,7 +4,7 @@
 use anyhow::Context as _;
 use keyline_mcp::options::{HELP, Options};
 use keyline_mcp::server::{RenderFile, Server};
-use keyline_mcp::{fonts, local::AllowedDirs, render, store::Store, text, turns, video};
+use keyline_mcp::{fonts, limits, local::AllowedDirs, render, store::Store, text, turns, video};
 use rmcp::ServiceExt;
 
 #[tokio::main]
@@ -72,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
         .collect();
     fonts::load_cache(&fonts_dir)?;
     text::load_fonts(&dirs)?;
+    limits::limit(o.limits);
     if let Some(n) = o.jobs {
         turns::limit_jobs(n);
     }

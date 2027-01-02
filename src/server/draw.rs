@@ -11,6 +11,7 @@ use crate::render::{
     Format, encode, render_apng, render_gif, render_image, render_pdf, render_png_on,
 };
 use crate::scene::{Scene, Size};
+use crate::watch::Watch;
 
 /// How every file of one render is drawn.
 pub(super) struct How {
@@ -22,6 +23,8 @@ pub(super) struct How {
     pub(super) sound: bool,
     pub(super) backend: Backend,
     pub(super) assets: PathBuf,
+    /// Stops what's left once the render has ended.
+    pub(super) watch: Watch,
 }
 
 /// An encoded file, and what the reply says after its path.
@@ -80,7 +83,7 @@ pub(super) fn draw(scene: &Scene, size: &Size, how: &How) -> anyhow::Result<Draw
                 crate::video::encode::Container::Webm
             };
             let v = crate::video::encode::render_video(
-                &scene, size, scene.fps, assets, container, sound, quality, max_kb,
+                &scene, size, scene.fps, assets, container, sound, quality, max_kb, &how.watch,
             )?;
             // The reply says how it was encoded, and when
             // even that didn't fit.
@@ -102,9 +105,9 @@ pub(super) fn draw(scene: &Scene, size: &Size, how: &How) -> anyhow::Result<Draw
             let fps = &mut used_fps;
             loop {
                 let bytes = if format == Format::Gif {
-                    render_gif(&scene, size, *fps, assets)?
+                    render_gif(&scene, size, *fps, assets, &how.watch)?
                 } else {
-                    render_apng(&scene, size, *fps, assets)?
+                    render_apng(&scene, size, *fps, assets, &how.watch)?
                 };
                 let over = max_kb.is_some_and(|kb| bytes.len() > kb as usize * 1024);
                 if !over {

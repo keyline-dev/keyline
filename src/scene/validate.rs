@@ -17,6 +17,7 @@ impl Scene {
         {
             return Err("duration must be > 0 and fps between 1 and 120".into());
         }
+        crate::limits::canvas(self)?;
         self.check_audio()?;
         let top: Vec<&str> = self
             .layers

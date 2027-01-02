@@ -1,14 +1,18 @@
 //! Video files: the frames of a moving scene piped to ffmpeg as raw RGBA,
 //! encoded as H.264 MP4 (what ad platforms take) or VP9 WebM.
 
-use std::io::Write;
+use std::io::{Read as _, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 
 use super::audio::Source;
 use crate::scene::{Scene, Size};
+use crate::watch::Watch;
 
 /// A video container and codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,8 +50,8 @@ pub struct Video {
 /// libx264 tries at a lower quality).
 ///
 /// # Errors
-/// No ffmpeg, a scene without `duration`, missing assets, or ffmpeg failing
-/// (its own message is passed on).
+/// No ffmpeg, a scene without `duration`, missing assets, `watch` stopped
+/// (ffmpeg is killed), or ffmpeg failing (its own message is passed on).
 #[expect(
     clippy::too_many_arguments,
     reason = "one encode's settings, passed through"
@@ -61,6 +65,7 @@ pub fn render_video(
     sound: bool,
     quality: u32,
     max_kb: Option<u32>,
+    watch: &Watch,
 ) -> Result<Video> {
     let rate = Rate::Quality(quality.clamp(1, 100));
     let clips = if sound {
@@ -79,6 +84,7 @@ pub fn render_video(
             rate,
             strict: false,
             software: false,
+            watch,
         },
     )?;
     let Some(kb) = max_kb else {
@@ -115,6 +121,7 @@ pub fn render_video(
                 rate,
                 strict,
                 software,
+                watch,
             },
         )
     };
@@ -248,10 +255,11 @@ fn search(
 /// One encode's settings: the rate, whether a bitrate's ceiling holds to
 /// the bitrate itself, and whether to use libx264 whatever the encoder.
 #[derive(Clone, Copy)]
-struct Encode {
+struct Encode<'a> {
     rate: Rate,
     strict: bool,
     software: bool,
+    watch: &'a Watch,
 }
 
 /// One ffmpeg encode.
@@ -266,6 +274,7 @@ fn encode_once(
         rate,
         strict,
         software,
+        watch,
     }: Encode,
 ) -> Result<Vec<u8>> {
     let ffmpeg = super::ffmpeg().map_err(|e| anyhow!(e))?;
@@ -388,13 +397,17 @@ fn encode_once(
         .stdin
         .take()
         .ok_or_else(|| anyhow!("no pipe to ffmpeg"))?;
-    let fed = crate::render::each_frame(scene, size, fps, count, assets_dir, |frame, _| {
-        stdin
-            .write_all(frame)
-            .map_err(|e| anyhow!("ffmpeg stopped reading frames: {e}"))
-    });
-    drop(stdin);
-    let done = child.wait_with_output()?;
+    let (fed, done) = kill_when_stopped(child, watch, || {
+        let feed = |frame: &Vec<u8>, _: Option<&Vec<u8>>| {
+            stdin
+                .write_all(frame)
+                .map_err(|e| anyhow!("ffmpeg stopped reading frames: {e}"))
+        };
+        let fed = crate::render::each_frame(scene, size, fps, count, assets_dir, watch, feed);
+        drop(stdin);
+        fed
+    })?;
+    watch.check()?;
     if !done.status.success() {
         let why = String::from_utf8_lossy(&done.stderr);
         // The first error says why; later lines are its consequences.
@@ -421,6 +434,59 @@ fn encode_once(
     Ok(std::fs::read(&out)?)
 }
 
+/// Runs `feed`, which ends `child`'s input, then waits for `child`. It's
+/// killed as soon as `watch` stops, even while it isn't reading its input.
+fn kill_when_stopped<T>(
+    mut child: Child,
+    watch: &Watch,
+    feed: impl FnOnce() -> T,
+) -> Result<(T, Output)> {
+    let mut stderr = child.stderr.take();
+    let child = Mutex::new(child);
+    let lock = || child.lock().unwrap_or_else(PoisonError::into_inner);
+    let over = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let watcher = s.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                if watch.is_stopped() {
+                    let _ = lock().kill();
+                    return;
+                }
+                std::thread::park_timeout(Duration::from_millis(50));
+            }
+        });
+        // Also when `feed` panics, so the watcher never outlives it.
+        let _end = OnDrop(|| {
+            over.store(true, Ordering::Relaxed);
+            watcher.thread().unpark();
+        });
+        let fed = feed();
+        // Ends once ffmpeg does, so waiting holds the lock for no time.
+        let mut said = Vec::new();
+        if let Some(stderr) = &mut stderr {
+            stderr.read_to_end(&mut said)?;
+        }
+        let status = lock().wait()?;
+        Ok((
+            fed,
+            Output {
+                status,
+                stdout: Vec::new(),
+                stderr: said,
+            },
+        ))
+    })
+}
+
+/// Calls its function when dropped.
+struct OnDrop<F: Fn()>(F);
+
+impl<F: Fn()> Drop for OnDrop<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
 /// Whether a written video holds every frame fed to it.
 ///
 /// # Errors
@@ -441,6 +507,28 @@ fn all_frames(written: usize, fed: usize, container: Container) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stopped while it waits for an ffmpeg that does nothing, a render ends
+    /// at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_render_kills_a_stuck_ffmpeg() {
+        let stuck = Command::new("sleep")
+            .arg("30")
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (watch, start) = (Watch::default(), std::time::Instant::now());
+        let stop = watch.clone();
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            stop.stop();
+        });
+        let (fed, done) = kill_when_stopped(stuck, &watch, || "fed").unwrap();
+        assert!(fed == "fed" && !done.status.success());
+        assert!(start.elapsed() < Duration::from_secs(10));
+        later.join().unwrap();
+    }
 
     #[test]
     fn a_video_with_every_frame_passes() {

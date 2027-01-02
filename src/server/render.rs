@@ -12,8 +12,10 @@ use serde_json::Value;
 
 use super::draw::{How, draw, draw_pages};
 use super::{PREVIEW_HEIGHT, PREVIEW_MOMENTS, PREVIEW_ROWS, RenderArgs, Server, err};
+use crate::limits::limits;
 use crate::render::{Cell, Format, contact_sheet};
 use crate::scene::{Scene, Size};
+use crate::watch::{StopOnDrop, Watch};
 
 impl Server {
     /// The tool's reply, and the files it wrote.
@@ -21,6 +23,27 @@ impl Server {
         &self,
         a: RenderArgs,
     ) -> Result<(Vec<ContentBlock>, Vec<PathBuf>), String> {
+        // However this ends, drawing ends with it.
+        let stop = StopOnDrop(Watch::default());
+        let drawn = self.render_all(a, stop.0.clone());
+        let Some(longest) = limits().time() else {
+            return drawn.await;
+        };
+        tokio::time::timeout(longest, drawn).await.unwrap_or_else(|_| {
+            Err(format!(
+                "stopped after {} s, the limit for one render; render fewer sizes or rows at once, or start keyline with a higher --timeout",
+                longest.as_secs()
+            ))
+        })
+    }
+
+    /// [`Server::render_impl`], until `watch` stops it.
+    async fn render_all(
+        &self,
+        a: RenderArgs,
+        watch: Watch,
+    ) -> Result<(Vec<ContentBlock>, Vec<PathBuf>), String> {
+        limits().rows(a.rows.len())?;
         let raw = self.store.load(&a.scene_id).map_err(err)?;
         let fetched = self.scene_fonts(&raw).await?;
         let variants = variants(&raw, &a.rows)?;
@@ -54,6 +77,7 @@ impl Server {
             sound: !a.muted,
             backend: self.backend,
             assets: self.store.assets_dir(),
+            watch,
         });
         // A still at a moment gets its own file: `main-v3.at2.5s.png`; a
         // row too: `main-v3.r2.png`.
@@ -72,6 +96,7 @@ impl Server {
             };
             sizes.into_iter().map(move |size| (row, size))
         });
+        limits().canvas(&sizes)?;
         let mut text = String::new();
         let mut files = Vec::new();
         let moving = matches!(
@@ -112,6 +137,7 @@ impl Server {
                     } else {
                         crate::turns::drawing()
                     };
+                    how.watch.check()?;
                     match &size {
                         Some(size) => draw(&scene, size, &how),
                         None => draw_pages(&scene, &sizes, &how),
@@ -124,17 +150,10 @@ impl Server {
             };
             // The first failure, in the reply's order, is the render's: files
             // before it are written, none after it.
-            let file = match job
+            let file = job
                 .await
                 .map_err(|e| e.to_string())
-                .and_then(|f| f.map_err(err))
-            {
-                Ok(file) => file,
-                Err(e) => {
-                    jobs.iter().for_each(|(.., job)| job.abort());
-                    return Err(e);
-                }
-            };
+                .and_then(|f| f.map_err(err))?;
             let path = self
                 .store
                 .render_path(&a.scene_id, raw.version, &name, &ext)

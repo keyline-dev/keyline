@@ -245,6 +245,9 @@ duck (level under speech), speech (true: a voiceover)}]}} changes the scene.",
             Ok(s) => s,
             Err(e) => return reply(Err(e)),
         };
+        if let Err(e) = crate::limits::canvas(&scene) {
+            return reply(Err(e));
+        }
         let assets = self.store.assets_dir();
         let described =
             blocking(move || describe(&scene.resolved(), a.size.as_deref(), a.full, Some(&assets)));

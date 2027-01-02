@@ -14,16 +14,6 @@ use common::Mcp;
 use common::golden::rgba;
 use serde_json::json;
 
-/// Whether ffmpeg is here; CI must have it.
-fn have_ffmpeg() -> bool {
-    let found = Command::new("ffmpeg").arg("-version").output().is_ok();
-    assert!(
-        found || std::env::var_os("CI").is_none(),
-        "CI needs ffmpeg installed"
-    );
-    found
-}
-
 /// A 2 s clip, 640×360: a white disc on nothing (black where it's clear),
 /// on the left for a second, then on the right; along its bottom, a green
 /// band half as opaque.
@@ -44,7 +34,7 @@ fn clip(out: &Path, codec: &[&str]) {
 
 #[tokio::test]
 async fn a_transparent_clip_shows_what_is_under_it() {
-    if !have_ffmpeg() {
+    if !common::have_ffmpeg() {
         return;
     }
     let mcp = Mcp::start("transparent").await;

@@ -347,6 +347,9 @@ Every setting is a flag; each takes its value after a space or as `--flag=value`
 | `--encoder <name>` | `auto` | H.264 encoder: `auto` (a GPU encoder that works, else `libx264`), `software`, or an ffmpeg encoder name |
 | `--jobs <n>` | one per core | Files, video frames and previews drawn at once, by all renders together. Fewer leaves cores for other programs and lowers peak memory; ffmpeg's encoder picks its own threads |
 | `--photo-cache <MB>` | `512` | Memory for decoded images, shared by every render, preview and check, so a photo is decoded once; the least recently used go first. A 12-megapixel photo takes 46 MB. The GPU keeps its own copies of them, up to a third more. An image bigger than the whole cache is drawn but not kept, and `0` keeps none |
+| `--max-megapixels <n>` | `150` | The biggest canvas a size may have; an A0 poster at 300 dpi is 139. `0`: no limit |
+| `--max-rows <n>` | `1000` | The most `rows` one render may have. `0`: no limit |
+| `--timeout <s>` | `3600` | The longest one render may take; then it stops, ffmpeg with it, and the files already finished stay. `0`: no limit |
 | `-h`, `--help` | | Prints the flags |
 
 An MCP client passes them in `args`:

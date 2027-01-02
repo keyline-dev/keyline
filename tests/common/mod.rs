@@ -50,7 +50,8 @@ impl Mcp {
         Self::start_with(data, args).await
     }
 
-    async fn start_with(data: PathBuf, args: &[&str]) -> Mcp {
+    /// Starts the server on an existing data directory with `args`.
+    pub async fn start_with(data: PathBuf, args: &[&str]) -> Mcp {
         // `KEYLINE_BIN`: another build, to compare with.
         let bin = std::env::var("KEYLINE_BIN");
         let mut cmd = tokio::process::Command::new(
@@ -142,6 +143,19 @@ impl Mcp {
         let _ = self.client.cancel().await;
         self.data
     }
+}
+
+/// Whether ffmpeg is here; CI must have it.
+pub fn have_ffmpeg() -> bool {
+    let found = std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_ok();
+    assert!(
+        found || std::env::var_os("CI").is_none(),
+        "CI needs ffmpeg installed"
+    );
+    found
 }
 
 /// Where benchmark runs are kept: `KEYLINE_BENCH`, or the checkout of
