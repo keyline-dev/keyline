@@ -87,7 +87,7 @@ Types that didn't occur are left out.
 {"resourceLogs":[{
   "resource":{"attributes":[
     {"key":"service.name","value":{"stringValue":"keyline-mcp"}},
-    {"key":"service.version","value":{"stringValue":"0.12.0"}},
+    {"key":"service.version","value":{"stringValue":"0.13.0"}},
     {"key":"os.type","value":{"stringValue":"darwin"}},
     {"key":"host.arch","value":{"stringValue":"arm64"}},
     {"key":"keyline.install_id","value":{"stringValue":"3f0c9a52-7d1e-4b86-9a44-c25e8b1f6d70"}}]},

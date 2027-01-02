@@ -8,17 +8,17 @@
     "url": "https://github.com/keyline-dev/keyline",
     "source": "github"
   },
-  "version": "0.12.0",
+  "version": "0.13.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/keyline-dev/keyline/releases/download/v0.12.0/keyline-mcp-0.12.0.mcpb",
+      "identifier": "https://github.com/keyline-dev/keyline/releases/download/v0.13.0/keyline-mcp-0.13.0.mcpb",
       "fileSha256": "set by the release workflow",
       "transport": { "type": "stdio" }
     },
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/keyline-dev/keyline-mcp:0.12.0",
+      "identifier": "ghcr.io/keyline-dev/keyline-mcp:0.13.0",
       "runtimeArguments": [
         { "type": "named", "name": "-v", "value": "keyline:/data" }
       ],
