@@ -183,7 +183,7 @@ impl Server {
             let _ = writeln!(text, "{line}");
         }
         let assets = self.store.assets_dir();
-        for (label, variant) in super::handlers::variants(scene, rows)? {
+        for (label, variant) in super::render::variants(scene, rows)? {
             let tag = label.trim_end_matches('.');
             let tag = if tag.is_empty() {
                 String::new()

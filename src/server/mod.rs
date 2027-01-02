@@ -3,7 +3,9 @@
 
 mod args;
 mod cli;
+mod draw;
 mod handlers;
+mod render;
 mod schema;
 mod template;
 

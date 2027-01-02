@@ -142,3 +142,92 @@ async fn a_photo_gone_from_the_store_is_an_error_even_when_kept() {
     );
     mcp.stop().await;
 }
+
+/// A scene whose photo is a token, with the file behind `bad` deleted.
+async fn photo_by_token(mcp: &Mcp) -> String {
+    let sizes =
+        json!([{"id": "a", "width": 120, "height": 80}, {"id": "b", "width": 80, "height": 120}]);
+    let made = mcp.ok("scene_create", json!({"sizes": sizes})).await;
+    let id = made.split(' ').next().unwrap().to_owned();
+    let bad = common::photo_png();
+    for (asset, bytes) in [("good", flag_svg().into_bytes()), ("bad", bad.clone())] {
+        let args = json!({"sceneId": id, "id": asset, "base64": b64(&bytes)});
+        mcp.ok("asset_add", args).await;
+    }
+    let layers = json!([
+        {"type": "image", "asset": "{{photo}}", "width": "fill", "height": "fill"},
+        {"type": "text", "text": "{{title}}", "x": 4, "y": 4, "fontSize": 12}
+    ]);
+    let tokens = json!({"photo": "good", "title": "-"});
+    mcp.ok(
+        "layer_add",
+        json!({"sceneId": id, "tokens": tokens, "layers": layers}),
+    )
+    .await;
+    std::fs::remove_file(
+        mcp.data
+            .join("assets")
+            .join(keyline_mcp::store::sha256_hex(&bad)),
+    )
+    .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn rows_reply_in_order_however_many_draw_at_once() {
+    let mcp = Mcp::start("volume-rows").await;
+    let id = photo_by_token(&mcp).await;
+    let rows: Vec<Value> = (1..=40)
+        .map(|i| json!({"title": format!("Row {i}")}))
+        .collect();
+    let reply = mcp.ok("render", json!({"sceneId": id, "rows": rows})).await;
+    let heads: Vec<&str> = reply
+        .lines()
+        .filter(|l| l.contains("/renders/") || l.contains("\\renders\\"))
+        .collect();
+    assert_eq!(heads.len(), 80);
+    for (n, line) in heads.iter().enumerate() {
+        let (row, size) = (n / 2 + 1, ["a", "b"][n % 2]);
+        assert!(line.starts_with(&format!("r{row} {size} ")), "{line}");
+        assert!(line.contains(&format!("{size}-v3.r{row}.png (")), "{line}");
+    }
+    // Each row's file is the one it would be alone.
+    let alone = mcp
+        .ok(
+            "render",
+            json!({"sceneId": id, "rows": [{"title": "Row 23"}], "sizes": ["b"]}),
+        )
+        .await;
+    let bytes = |line: &str| {
+        let rest = line.splitn(3, ' ').nth(2).unwrap();
+        std::fs::read(rest.rsplit_once(" (").unwrap().0).unwrap()
+    };
+    assert!(bytes(alone.lines().next().unwrap()) == bytes(heads[45]));
+    mcp.stop().await;
+}
+
+#[tokio::test]
+async fn a_row_that_fails_keeps_the_rows_before_it() {
+    let mcp = Mcp::start("volume-failed-row").await;
+    let id = photo_by_token(&mcp).await;
+    let rows: Vec<Value> = (1..=12)
+        .map(|i| json!({"photo": if i == 4 || i == 9 { "bad" } else { "good" }, "title": format!("{i}")}))
+        .collect();
+    let e = mcp
+        .call("render", json!({"sceneId": id, "rows": rows}))
+        .await
+        .unwrap_err();
+    assert!(e.starts_with("asset bad missing from store"), "{e}");
+    let renders = mcp.workspace().join(&id).join("renders");
+    let mut written: Vec<String> = std::fs::read_dir(renders)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    written.sort();
+    let want: Vec<String> = ["a", "b"]
+        .iter()
+        .flat_map(|s| (1..=3).map(move |r| format!("{s}-v3.r{r}.png")))
+        .collect();
+    assert_eq!(written, want);
+    mcp.stop().await;
+}

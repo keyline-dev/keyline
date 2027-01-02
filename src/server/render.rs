@@ -1,0 +1,277 @@
+//! The `render` tool: every row of tokens at every size, drawn side by side
+//! and written in order, then the preview sheet.
+
+use std::collections::VecDeque;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+
+use base64::Engine;
+use rmcp::model::ContentBlock;
+use serde_json::Value;
+
+use super::draw::{How, draw, draw_pages};
+use super::{PREVIEW_HEIGHT, PREVIEW_MOMENTS, PREVIEW_ROWS, RenderArgs, Server, err};
+use crate::render::{Cell, Format, contact_sheet};
+use crate::scene::{Scene, Size};
+
+/// Files drawn at once: one per core.
+static CORES: LazyLock<usize> =
+    LazyLock::new(|| std::thread::available_parallelism().map_or(4, std::num::NonZero::get));
+
+/// Turns for files to draw, one per core, across every render: files past
+/// that wait, since they'd only share the cores and hold their frames.
+static SIZE_TURNS: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(*CORES));
+
+impl Server {
+    /// The tool's reply, and the files it wrote.
+    pub(super) async fn render_impl(
+        &self,
+        a: RenderArgs,
+    ) -> Result<(Vec<ContentBlock>, Vec<PathBuf>), String> {
+        let raw = self.store.load(&a.scene_id).map_err(err)?;
+        let fetched = self.scene_fonts(&raw).await?;
+        let variants = variants(&raw, &a.rows)?;
+        if a.time.is_some()
+            && matches!(
+                a.format,
+                Format::Apng | Format::Gif | Format::Mp4 | Format::Webm
+            )
+        {
+            return Err("time renders a still; leave it out for moving formats".into());
+        }
+        let sizes: Vec<Size> = match &a.sizes {
+            None => raw.sizes.clone(),
+            Some(ids) => ids
+                .iter()
+                .map(|id| {
+                    raw.sizes
+                        .iter()
+                        .find(|s| s.id == *id)
+                        .cloned()
+                        .ok_or_else(|| format!("no size {id}"))
+                })
+                .collect::<Result<_, _>>()?,
+        };
+
+        let how = Arc::new(How {
+            format: a.format,
+            quality: a.quality.unwrap_or(90),
+            max_kb: a.max_kb,
+            time: a.time,
+            sound: !a.muted,
+            backend: self.backend,
+            assets: self.store.assets_dir(),
+        });
+        // A still at a moment gets its own file: `main-v3.at2.5s.png`; a
+        // row too: `main-v3.r2.png`.
+        let at = a.time.map_or_else(String::new, |t| format!("at{t}s."));
+        let drawn: Vec<(String, Arc<Scene>)> = variants
+            .into_iter()
+            .map(|(tag, scene)| (tag, Arc::new(scene)))
+            .collect();
+        // Every file, in the reply's order: the row, and its size, or `None`
+        // for one PDF of them all.
+        let mut next = drawn.iter().flat_map(|row| {
+            let sizes = if a.pages {
+                vec![None]
+            } else {
+                sizes.iter().cloned().map(Some).collect()
+            };
+            sizes.into_iter().map(move |size| (row, size))
+        });
+        let mut text = String::new();
+        let mut files = Vec::new();
+        let moving = matches!(
+            a.format,
+            Format::Apng | Format::Gif | Format::Mp4 | Format::Webm
+        );
+        // Files being drawn, or waiting for an earlier one to be written:
+        // only as many as draw at once, so finished ones don't pile up in
+        // memory. A moving file draws a frame per core on its own: a row's
+        // sizes at once are plenty.
+        let at_once = if moving {
+            sizes.len().clamp(1, *CORES)
+        } else {
+            *CORES
+        };
+        let mut jobs = VecDeque::with_capacity(at_once);
+        loop {
+            while jobs.len() < at_once
+                && let Some(((tag, scene), size)) = next.next()
+            {
+                let (name, label) = match &size {
+                    Some(s) if tag.is_empty() => (s.id.clone(), s.id.clone()),
+                    Some(s) => (
+                        s.id.clone(),
+                        format!("{} {}", tag.trim_end_matches('.'), s.id),
+                    ),
+                    None => ("pages".to_owned(), format!("{tag}pages")),
+                };
+                let ext = match size {
+                    Some(_) => format!("{tag}{at}{}", a.format.ext()),
+                    None => format!("{tag}pdf"),
+                };
+                let (scene, how, sizes) = (Arc::clone(scene), Arc::clone(&how), sizes.clone());
+                let job = tokio::task::spawn_blocking(move || {
+                    // The semaphore is never closed; without a turn, draw anyway.
+                    let _turn = tokio::runtime::Handle::current()
+                        .block_on(SIZE_TURNS.acquire())
+                        .ok();
+                    match &size {
+                        Some(size) => draw(&scene, size, &how),
+                        None => draw_pages(&scene, &sizes, &how),
+                    }
+                });
+                jobs.push_back((name, label, ext, job));
+            }
+            let Some((name, label, ext, job)) = jobs.pop_front() else {
+                break;
+            };
+            // The first failure, in the reply's order, is the render's: files
+            // before it are written, none after it.
+            let file = match job
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|f| f.map_err(err))
+            {
+                Ok(file) => file,
+                Err(e) => {
+                    jobs.iter().for_each(|(.., job)| job.abort());
+                    return Err(e);
+                }
+            };
+            let path = self
+                .store
+                .render_path(&a.scene_id, raw.version, &name, &ext)
+                .map_err(err)?;
+            std::fs::write(&path, file.bytes).map_err(|e| e.to_string())?;
+            let _ = write!(
+                text,
+                "{label} {}{}\n{}",
+                path.display(),
+                file.note,
+                file.report
+            );
+            files.push(path);
+        }
+        let drawn: Vec<Arc<Scene>> = drawn.into_iter().map(|(_, scene)| scene).collect();
+        // The fonts actually drawn, so a fallback weight or family shows.
+        if let Some(scene) = drawn.first() {
+            let fonts = crate::describe::fonts_line(&scene.resolved());
+            if !fonts.is_empty() {
+                let _ = writeln!(text, "{fonts}");
+            }
+        }
+        // The preview shows what was rendered: stills side by side, a row
+        // per row of tokens; a moving format, moments through it, a row per
+        // size (of the first row of tokens).
+        let times = match drawn.first() {
+            Some(scene) if a.preview && moving => {
+                crate::anim::moments::moments(scene, PREVIEW_MOMENTS)
+            }
+            _ => Vec::new(),
+        };
+        if !times.is_empty() {
+            let at: Vec<String> = times
+                .iter()
+                .map(|t| format!("{}", (t * 10.0).round() / 10.0))
+                .collect();
+            let rows = if drawn.len() > 1 { " (row 1)" } else { "" };
+            let _ = write!(text, "\npreview at {}s{rows}", at.join(" "));
+            // Which cell is which shot.
+            let shots: Vec<String> = drawn
+                .first()
+                .map(|s| crate::anim::shots::timeline(s))
+                .unwrap_or_default()
+                .iter()
+                .map(|(_, start, dur, _)| {
+                    let s = |v: f32| (v * 10.0).round() / 10.0;
+                    format!("{}–{}", s(*start), s(start + dur))
+                })
+                .collect();
+            if !shots.is_empty() {
+                let _ = write!(text, " · shots {}", shots.join(" "));
+            }
+        }
+        let mut content = vec![ContentBlock::text(format!("{fetched}{}", text.trim_end()))];
+        if a.preview && !drawn.is_empty() {
+            let assets = self.store.assets_dir();
+            let time = a.time;
+            let sheet = tokio::task::spawn_blocking(move || {
+                let rows: Vec<Vec<Cell>> = if times.is_empty() {
+                    drawn
+                        .iter()
+                        .take(PREVIEW_ROWS)
+                        .map(|scene| {
+                            sizes
+                                .iter()
+                                .map(|size| Cell {
+                                    scene,
+                                    size,
+                                    at: time,
+                                })
+                                .collect()
+                        })
+                        .collect()
+                } else {
+                    sizes
+                        .iter()
+                        .map(|size| {
+                            times
+                                .iter()
+                                .map(|&t| Cell {
+                                    scene: &drawn[0],
+                                    size,
+                                    at: Some(t),
+                                })
+                                .collect()
+                        })
+                        .collect()
+                };
+                contact_sheet(&rows, PREVIEW_HEIGHT, &assets)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(err)?;
+            content.push(ContentBlock::image(
+                base64::engine::general_purpose::STANDARD.encode(sheet),
+                "image/png",
+            ));
+        }
+        Ok((content, files))
+    }
+}
+
+/// The scene to render once per row of token values, each tagged for its
+/// file names (`r2.`), or the scene alone when there are no rows. Each
+/// row's tokens apply as `layer_update` would, to a copy.
+pub(super) fn variants(
+    scene: &Scene,
+    rows: &[serde_json::Map<String, Value>],
+) -> Result<Vec<(String, Scene)>, String> {
+    if rows.is_empty() {
+        return Ok(vec![(String::new(), scene.resolved().into_owned())]);
+    }
+    rows.iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let n = i + 1;
+            if let Some(k) = row.keys().find(|k| !scene.tokens.contains_key(*k)) {
+                let names: Vec<_> = scene.tokens.keys().map(String::as_str).collect();
+                return Err(format!(
+                    "row {n}: no token {k}; tokens: {}",
+                    names.join(", ")
+                ));
+            }
+            let mut s = scene.clone();
+            let tokens = crate::ops::Shared {
+                tokens: row.clone(),
+                ..Default::default()
+            };
+            crate::ops::update_layers(&mut s, tokens, &[]).map_err(|e| format!("row {n}: {e}"))?;
+            Ok((format!("r{n}."), s.resolved().into_owned()))
+        })
+        .collect()
+}
