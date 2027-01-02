@@ -354,6 +354,8 @@ Every setting is a flag; each takes its value after a space or as `--flag=value`
 | `--photo-cache-idle <days>` | `7` | Files unused for this long are deleted, by the next keyline to add a file or start using the folder |
 | `--photo-cache-policy lru\|tiny-lfu` | `lru` | `lru` deletes the files used longest ago. `tiny-lfu` deletes those used least often, new ones included, which suits a few photos used all the time among many used once |
 | `--photo-cache-stats` | off | After each tool call that used the cache, prints to standard error what it did since the start (hits, decodes, files mapped and deleted, times) and holds now. Never in a reply |
+| `--telemetry <setting>` | off | Counts and timings of renders, edits, corrected input and failed calls, never anything from a design; every field is in [PRIVACY.md](../PRIVACY.md#telemetry-off-unless-you-turn-it-on). See [Telemetry](#telemetry) |
+| `--telemetry-header-file <path>` | none | A file with one header for the telemetry server, such as `Authorization: Bearer <token>`, so the secret isn't in the arguments |
 | `--max-megapixels <n>` | `150` | The biggest canvas a size may have; an A0 poster at 300 dpi is 139. `0`: no limit |
 | `--max-rows <n>` | `1000` | The most `rows` one render may have. `0`: no limit |
 | `--timeout <s>` | `3600` | The longest one render may take; then it stops, ffmpeg with it, and the files already finished stay. `0`: no limit |
@@ -364,6 +366,26 @@ An MCP client passes them in `args`:
 ```json
 {"mcpServers": {"keyline": {"command": "keyline-mcp", "args": ["--data", "/srv/keyline", "--folder", "/srv/designs", "/srv/brand"]}}}
 ```
+
+### Telemetry
+
+Off unless `--telemetry` says where the records go. They hold only numbers and words from fixed lists; [PRIVACY.md](../PRIVACY.md#telemetry-off-unless-you-turn-it-on) lists every field, with an example.
+
+| Value | Does |
+|---|---|
+| `off` | The default: nothing is recorded |
+| `show` | Prints each record to standard error and sends nothing |
+| `file:<path>` | Adds each record to a file, one per line. At 10 MB the file is renamed to `<path>.1`, replacing the one before |
+| `https://…` | Sends records to your own server: any that takes [OTLP](https://opentelemetry.io/docs/specs/otlp/) logs over HTTP as JSON, such as an OpenTelemetry Collector. They're posted to `<address>/v1/logs`. `http://` works for localhost only |
+| `on` | Sends records to keyline's own server. This version has no address for it, so this is an error |
+
+```json
+{"mcpServers": {"keyline": {"command": "keyline-mcp", "args": ["--telemetry", "https://otel.example.com", "--telemetry-header-file", "/etc/keyline/otel-header"]}}}
+```
+
+Records are sent in the background, in batches of up to 50 or every 5 seconds, so a slow or missing server never holds up a call or changes a reply. A batch the server is too busy for, or that gets no answer, is tried once more and then dropped; with more than 1,000 records waiting, the oldest go. A redirect counts as a failure and isn't followed. The first failure prints one line to standard error. When keyline stops, what's left gets a second to leave.
+
+The environment variable `DO_NOT_TRACK=1` turns off `--telemetry on`, but not an address or file you give yourself.
 
 ### Rendering without an agent
 
@@ -418,6 +440,8 @@ The workspace is the folders given with `--folder`, else `~/keyline`, created on
 Assets are kept under `<data>/assets/` by content hash, and downloaded fonts under `<data>/fonts/`.
 
 A file or template added by URL is kept there too, with a small record under `<data>/downloads/`, named by the URL's hash and never holding the URL itself, which may be a signed link. Adding the same URL again, in any design, asks its server whether the file changed (by its `ETag` or `Last-Modified`) and downloads it only if it did, or if the server gives neither. If the server can't be reached or fails (5xx), the kept copy is used. Any other error, such as 403, 404 or 410, is an error, and the URL's record is dropped. Deleting `downloads/` makes every URL new. `keyline-mcp render` neither reads nor writes these records.
+
+With [telemetry](#telemetry) sent to a server, `<data>/telemetry-id` holds the install id, a random number; deleting it makes a new one.
 
 Scenes made before design folders stay under `<data>/scenes/`, their renders under `<data>/renders/<sceneId>/`, and still open by id.
 

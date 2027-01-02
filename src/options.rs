@@ -1,6 +1,8 @@
 //! The server's command line. Every setting is a flag, so an MCP client's
 //! config shows all of it in `args`.
 
+mod telemetry;
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -9,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use crate::gpu::Backend;
 use crate::limits::Limits;
 use crate::photos;
+pub use telemetry::Telemetry;
 
 /// What `--help` prints: every flag.
 pub const HELP: &str = "keyline-mcp: a design engine for AI agents: images and video at every size,
@@ -51,6 +54,15 @@ Options:
                           Which files go when the disk space is used up: the
                           least recently used (lru, default), or the least often
   --photo-cache-stats     Print what the cache did to standard error
+  --telemetry <setting>   Counts and timings of what keyline does, never your
+                          designs (default: off, nothing is recorded):
+                          file:<path> adds them to a file, an https address
+                          sends them to your own OpenTelemetry server, show
+                          prints what would be sent, on sends them to keyline.
+                          Every field is listed in PRIVACY.md
+  --telemetry-header-file <path>
+                          A file with one header for that server, such as
+                          Authorization: Bearer <token>
   --max-megapixels <n>    The biggest canvas a size may have (default: 150)
   --max-rows <n>          The most rows one render may have (default: 1000)
   --timeout <s>           The longest one render may take (default: 3600)
@@ -103,6 +115,11 @@ pub struct Options {
     pub limits: Limits,
     /// The flags that start with `--photo-cache`.
     pub photos: photos::Settings,
+    /// `--telemetry`: where events go (default: nowhere).
+    pub telemetry: Telemetry,
+    /// `--telemetry-header-file`: a file with a header for the telemetry
+    /// server, kept out of the arguments because it's a secret.
+    pub telemetry_header_file: Option<PathBuf>,
     /// `-h`/`--help`: print [`HELP`] and exit.
     pub help: bool,
     /// Arguments that aren't flags: a subcommand and its operands.
@@ -207,6 +224,15 @@ impl Options {
                 }
                 "--photo-cache-policy" => o.photos.policy = value()?.parse()?,
                 "--photo-cache-stats" => o.photos.stats = true,
+                "--telemetry" => {
+                    let v = value()?;
+                    if !unset(&v) {
+                        o.telemetry = v.parse()?;
+                    }
+                }
+                "--telemetry-header-file" => {
+                    o.telemetry_header_file = Some(value()?).filter(|v| !unset(v)).map(Into::into);
+                }
                 "--out" => o.out = Some(value()?.into()),
                 "--size" => o.sizes.push(value()?),
                 "--rows" => o.rows = Some(value()?.into()),
@@ -272,6 +298,9 @@ mod tests {
             "--photo-cache-idle=2",
             "--photo-cache-policy=tiny-lfu",
             "--photo-cache-stats",
+            "--telemetry=show",
+            "--telemetry-header-file",
+            "/h",
             "--folder",
             "/a",
             "--no-motion",
@@ -294,6 +323,8 @@ mod tests {
             stats: true,
         };
         assert_eq!(o.photos, photos);
+        assert_eq!(o.telemetry, Telemetry::Show);
+        assert_eq!(o.telemetry_header_file, Some("/h".into()));
         assert_eq!(o.folders, [PathBuf::from("/a")]);
         assert!(o.no_motion && !o.help);
     }
@@ -362,9 +393,13 @@ mod tests {
             "--no-motion=${user_config.stills_only}",
             "--folder",
             "${user_config.folders}",
+            "--telemetry=",
+            "--telemetry-header-file=${user_config.header}",
         ])
         .unwrap();
         assert!(o.folders.is_empty() && !o.no_motion && o.operands.is_empty());
+        assert_eq!(o.telemetry, Telemetry::Off);
+        assert_eq!(o.telemetry_header_file, None);
     }
 
     #[test]
@@ -376,6 +411,7 @@ mod tests {
         assert!(e(&["--no-motion=maybe"]).contains("true or false"));
         assert!(e(&["--jobs=0"]).contains("--jobs takes 1 or more"));
         assert!(e(&["--photo-cache=big"]).contains("--photo-cache takes a number, not big"));
+        assert!(e(&["--telemetry", "yes"]).contains("--telemetry takes off, on, show"));
         assert!(e(&["--time", "soon"]).contains("--time takes a number, not soon"));
     }
 }

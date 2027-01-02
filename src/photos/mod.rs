@@ -21,6 +21,7 @@ use moka::policy::EvictionPolicy;
 use moka::sync::Cache;
 use skia_safe::{Data, Image, graphics};
 
+use crate::telemetry::{self, Stage};
 use files::Files;
 use stats::Counts;
 pub use stats::Stats;
@@ -240,6 +241,9 @@ impl Photos {
     /// # Errors
     /// `decode`'s; nothing is kept, so the next call tries again.
     pub(crate) fn get(&self, key: &Key, decode: impl FnOnce() -> Result<Image>) -> Result<Image> {
+        // Decoding is timed on its own; what's left here is waiting for another
+        // thread to do it.
+        let _waiting = telemetry::stage(Stage::Wait);
         let mut loaded = false;
         let held = self.held.try_get_with_by_ref(key, || {
             loaded = true;
@@ -251,6 +255,7 @@ impl Photos {
             self.sweep();
         } else if let Ok(held) = &held {
             self.counts.hits.add(1);
+            telemetry::cache_hit();
             if let (Some(files), Some(file)) = (&self.files, &held.file) {
                 files.used(key, file);
             }
@@ -264,13 +269,16 @@ impl Photos {
     /// next time.
     fn load(&self, key: &Key, decode: impl FnOnce() -> Result<Image>) -> Result<Held> {
         self.counts.misses.add(1);
+        telemetry::cache_miss();
         if let Some(mapped) = self.files.as_ref().and_then(|f| f.open(key)) {
             return Ok(mapped);
         }
         let started = Instant::now();
         let image = decode()?;
         self.counts.decodes.add(1);
-        self.counts.decode_us.add_time(started.elapsed());
+        let time = started.elapsed();
+        self.counts.decode_us.add_time(time);
+        telemetry::took(Stage::Decode, time);
         let mapped = self.files.as_ref().and_then(|f| f.put(key, &image));
         Ok(mapped.unwrap_or(Held { image, file: None }))
     }

@@ -4,6 +4,7 @@
 use serde_json::{Map, Value, json};
 
 use super::names::rename;
+use crate::telemetry::{codes::Correction, corrected};
 
 /// The scene's `audio`, one track or a list, in the scene's own names.
 pub(crate) fn tracks(v: &mut Value) {
@@ -12,7 +13,7 @@ pub(crate) fn tracks(v: &mut Value) {
         Value::Object(o) => {
             // Where it starts in the video, by a timeline's names.
             for from in ["start", "startTime", "at"] {
-                rename(o, from, "delay");
+                rename(o, from, "delay", Correction::SoundStart);
             }
             fields(o);
         }
@@ -26,9 +27,18 @@ pub(super) fn fields(o: &mut Map<String, Value>) {
     // or `{from, to}`.
     if let Some(speech) = o.get_mut("speech") {
         if speech.is_object() || speech.get(0).is_some_and(Value::is_number) {
+            // An object is a guess of its own, counted below.
+            if !speech.is_object() {
+                corrected(Correction::SoundSpeech);
+            }
             *speech = json!([speech]);
         }
-        pairs(speech, &["start", "from"], &["end", "to"]);
+        pairs(
+            speech,
+            &["start", "from"],
+            &["end", "to"],
+            Correction::SoundSpeech,
+        );
     }
     // Points as keyframes: `{time, volume}`, `{t, value}`, …
     if let Some(volume) = o.get_mut("volume") {
@@ -36,15 +46,18 @@ pub(super) fn fields(o: &mut Map<String, Value>) {
             volume,
             &["time", "t", "at"],
             &["volume", "level", "value", "gain"],
+            Correction::SoundVolume,
         );
     }
 }
 
-/// Each object in the list `v` as `[a, b]`, from whichever names it uses.
-fn pairs(v: &mut Value, a: &[&str], b: &[&str]) {
+/// Each object in the list `v` as `[a, b]`, from whichever names it uses:
+/// the guess `as_what`.
+fn pairs(v: &mut Value, a: &[&str], b: &[&str], as_what: Correction) {
     for item in v.as_array_mut().into_iter().flatten() {
         let first = |names: &[&str]| names.iter().find_map(|k| item.get(*k));
         if let (Some(a), Some(b)) = (first(a), first(b)) {
+            corrected(as_what);
             *item = json!([a, b]);
         }
     }

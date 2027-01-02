@@ -1,6 +1,10 @@
 //! keyline-mcp: speaks MCP over stdio, or renders a scene file
 //! (`keyline-mcp render scene.json`).
 
+mod reporter;
+
+use std::process::ExitCode;
+
 use anyhow::Context as _;
 use keyline_mcp::options::{HELP, Options};
 use keyline_mcp::server::{RenderFile, Server};
@@ -8,13 +12,23 @@ use keyline_mcp::{fonts, limits, local::AllowedDirs, photos, store::Store, text,
 use rmcp::ServiceExt;
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> anyhow::Result<ExitCode> {
     keyline_mcp::memory::give_back_big_blocks();
-    let mut o = Options::parse(std::env::args().skip(1))?;
+    let o = Options::parse(std::env::args().skip(1))?;
     if o.help {
         println!("{HELP}");
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
+    let reporter = reporter::start(&o)?;
+    let done = run(o).await;
+    if let Some(reporter) = reporter {
+        reporter.finish();
+    }
+    done
+}
+
+/// Serves, or renders the scene file `o` names.
+async fn run(mut o: Options) -> anyhow::Result<ExitCode> {
     let render = match o.operands.as_slice() {
         [] => None,
         [cmd, scene] if cmd == "render" => Some(scene.clone()),
@@ -105,15 +119,12 @@ async fn main() -> anyhow::Result<()> {
         print!("{}", report.text);
         photos::report();
         // A script or CI job fails on a broken design.
-        if report.defects {
-            std::process::exit(1);
-        }
-        return Ok(());
+        return Ok(ExitCode::from(u8::from(report.defects)));
     }
     server
         .serve(rmcp::transport::stdio())
         .await?
         .waiting()
         .await?;
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

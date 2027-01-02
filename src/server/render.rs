@@ -19,6 +19,7 @@ use crate::limits::limits;
 use crate::render::{Cell, Format, contact_sheet};
 use crate::scene::{Scene, Size};
 use crate::store::write_shared;
+use crate::telemetry::{self, Coded as _, codes::ErrorCode};
 use crate::watch::{StopOnDrop, Watch};
 
 /// How often a client that asked for progress hears of it.
@@ -38,7 +39,9 @@ impl Server {
             drawn = self.render_impl(a, watch) => drawn,
             () = progress => Err("the progress reports ended".into()),
             // rmcp sends a cancelled call no reply; this only ends it.
-            () = client.ct.cancelled() => Err("cancelled".into()),
+            () = client.ct.cancelled() => {
+                Err("cancelled".into()).code(ErrorCode::Cancelled)
+            }
         };
         crate::photos::report();
         reply
@@ -71,6 +74,7 @@ impl Server {
                 "stopped after {} s, the limit for one render; render fewer sizes or rows at once, or start keyline with a higher --timeout",
                 longest.as_secs()
             ))
+            .code(ErrorCode::TimedOut)
         })
     }
 
@@ -90,7 +94,8 @@ impl Server {
                 Format::Apng | Format::Gif | Format::Mp4 | Format::Webm
             )
         {
-            return Err("time renders a still; leave it out for moving formats".into());
+            return Err("time renders a still; leave it out for moving formats".into())
+                .code(ErrorCode::UnsupportedFormat);
         }
         let sizes: Vec<Size> = match &a.sizes {
             None => raw.sizes.clone(),
@@ -102,6 +107,7 @@ impl Server {
                         .find(|s| s.id == *id)
                         .cloned()
                         .ok_or_else(|| format!("no size {id}"))
+                        .code(ErrorCode::UnknownSize)
                 })
                 .collect::<Result<_, _>>()?,
         };
@@ -133,6 +139,7 @@ impl Server {
             sizes.into_iter().map(move |size| (row, size))
         });
         limits().canvas(&sizes)?;
+        telemetry::asked(a.format, &sizes, a.rows.len());
         let mut text = String::new();
         let mut files = Vec::new();
         let moving = matches!(
@@ -168,7 +175,7 @@ impl Server {
                 };
                 let file = watch.file();
                 let (scene, how, sizes) = (Arc::clone(scene), Arc::clone(&how), sizes.clone());
-                let job = tokio::task::spawn_blocking(move || {
+                let job = tokio::task::spawn_blocking(telemetry::carry(move || {
                     let _turn = if moving {
                         crate::turns::moving()
                     } else {
@@ -181,7 +188,7 @@ impl Server {
                     };
                     file.reach(1.0);
                     drawn
-                });
+                }));
                 jobs.push_back((name, label, ext, job));
             }
             let Some((name, label, ext, job)) = jobs.pop_front() else {
@@ -192,12 +199,15 @@ impl Server {
             let file = job
                 .await
                 .map_err(|e| e.to_string())
-                .and_then(|f| f.map_err(err))?;
+                .and_then(|f| f.map_err(err))
+                .code(ErrorCode::RenderFailed)?;
             let path = self
                 .store
                 .render_path(&a.scene_id, raw.version, &name, &ext)
                 .map_err(err)?;
-            write_shared(&path, &file.bytes).map_err(err)?;
+            write_shared(&path, &file.bytes)
+                .map_err(err)
+                .code(ErrorCode::DiskFailed)?;
             let _ = write!(
                 text,
                 "{label} {}{}\n{}",
@@ -250,7 +260,7 @@ impl Server {
         if a.preview && !drawn.is_empty() {
             let assets = self.store.assets_dir();
             let time = a.time;
-            let sheet = tokio::task::spawn_blocking(move || {
+            let sheet = tokio::task::spawn_blocking(telemetry::carry(move || {
                 let _turn = crate::turns::drawing();
                 let rows: Vec<Vec<Cell>> = if times.is_empty() {
                     drawn
@@ -283,10 +293,11 @@ impl Server {
                         .collect()
                 };
                 contact_sheet(&rows, PREVIEW_HEIGHT, &assets)
-            })
+            }))
             .await
             .map_err(|e| e.to_string())?
-            .map_err(err)?;
+            .map_err(err)
+            .code(ErrorCode::RenderFailed)?;
             content.push(ContentBlock::image(
                 base64::engine::general_purpose::STANDARD.encode(sheet),
                 "image/png",
@@ -337,14 +348,17 @@ pub(super) fn variants(
                 return Err(format!(
                     "row {n}: no token {k}; tokens: {}",
                     names.join(", ")
-                ));
+                ))
+                .code(ErrorCode::UnknownToken);
             }
             let mut s = scene.clone();
             let tokens = crate::ops::Shared {
                 tokens: row.clone(),
                 ..Default::default()
             };
-            crate::ops::update_layers(&mut s, tokens, &[]).map_err(|e| format!("row {n}: {e}"))?;
+            crate::ops::update_layers(&mut s, tokens, &[])
+                .map_err(|e| format!("row {n}: {e}"))
+                .code(ErrorCode::BadValue)?;
             Ok((format!("r{n}."), s.resolved().into_owned()))
         })
         .collect()

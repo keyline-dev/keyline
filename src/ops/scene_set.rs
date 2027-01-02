@@ -5,6 +5,7 @@
 use serde_json::{Map, Value};
 
 use crate::scene::{Scene, SizeSpec, read_tracks};
+use crate::telemetry::{Coded as _, codes::ErrorCode};
 
 /// Applies `set` to the scene's own fields; `null` resets one.
 ///
@@ -52,7 +53,8 @@ pub(super) fn set_scene(scene: &mut Scene, set: &Map<String, Value>) -> Result<(
             other => {
                 return Err(format!(
                     "the scene takes background, sizes, width, height, duration, fps, loop and audio, not {other}"
-                ));
+                ))
+                .code(ErrorCode::UnknownField);
             }
         }
     }

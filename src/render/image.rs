@@ -17,6 +17,7 @@ use super::{Ctx, MAX_SVG_PX};
 use crate::layout::Rect;
 use crate::photos::{self, Key, Made};
 use crate::scene::{Asset, Crop, Fit, Scene};
+use crate::telemetry::{Coded as _, codes::ErrorCode};
 
 impl Ctx<'_> {
     /// A paint showing image `id` placed over `bx` (cover, contain, crop, or
@@ -105,7 +106,9 @@ fn open(
     let path = assets_dir.join(&a.sha256);
     // Opened even when its image is kept: a file gone from the store is an
     // error each time, not only once the image is forgotten.
-    let file = std::fs::File::open(&path).with_context(missing)?;
+    let file = std::fs::File::open(&path)
+        .with_context(missing)
+        .code(ErrorCode::FileNotFound)?;
     let bytes = || {
         let mut bytes = Vec::new();
         (&file).read_to_end(&mut bytes).with_context(missing)?;

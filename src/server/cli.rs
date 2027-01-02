@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::{RenderArgs, Server};
 use crate::render::Format;
+use crate::telemetry::{self, Coded as _, codes::ErrorCode, codes::Tool};
 
 /// What `render` should draw, from its flags.
 #[derive(Debug, Default)]
@@ -51,6 +52,15 @@ impl Server {
     /// The scene, the rows or a flag doesn't parse, or a file can't be
     /// written: the one-line error the tool would give.
     pub async fn render_file(&self, r: &RenderFile) -> Result<Report, String> {
+        let report = telemetry::call(
+            Tool::Render,
+            async { self.load_and_render(r).await.code(ErrorCode::Other) },
+            Result::is_ok,
+        );
+        report.await
+    }
+
+    async fn load_and_render(&self, r: &RenderFile) -> Result<Report, String> {
         let path = r.scene.display().to_string();
         let (id, created) = self
             .scene_create_impl(from(json!({ "path": path }))?)
@@ -70,9 +80,12 @@ impl Server {
     ) -> Result<Report, String> {
         let rows: Value = match &r.rows {
             Some(p) => serde_json::from_slice(
-                &std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?,
+                &std::fs::read(p)
+                    .map_err(|e| format!("{}: {e}", p.display()))
+                    .code(ErrorCode::FileNotFound)?,
             )
-            .map_err(|e| format!("{}: {e}", p.display()))?,
+            .map_err(|e| format!("{}: {e}", p.display()))
+            .code(ErrorCode::BadValue)?,
             None => json!([]),
         };
         let mut args = json!({ "sceneId": id, "rows": rows });
@@ -107,7 +120,8 @@ impl Server {
         let mut args: RenderArgs = from(args)?;
         if r.pages {
             if args.format != Format::Pdf {
-                return Err("--pages goes with --format pdf".into());
+                return Err("--pages goes with --format pdf".into())
+                    .code(ErrorCode::UnsupportedFormat);
             }
             args.pages = true;
         }
@@ -166,7 +180,7 @@ impl Server {
     ) -> Result<String, String> {
         for want in sizes {
             if !scene.sizes.iter().any(|s| s.id == *want) {
-                return Err(format!("no size {want}"));
+                return Err(format!("no size {want}")).code(ErrorCode::UnknownSize);
             }
         }
         let drawn: Vec<&crate::scene::Size> = scene

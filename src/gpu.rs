@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use skia_safe::{Canvas, Image, ImageInfo, gpu};
 
+use crate::telemetry::{self, Stage};
+
 /// Which rasterizer draws final renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Backend {
@@ -145,7 +147,9 @@ impl Device {
         if !self.available() {
             return Ok(None);
         }
+        let waiting = telemetry::stage(Stage::Wait);
         let mut turn = self.turn();
+        drop(waiting);
         let drawn = pooled(|| {
             // Once more on a new context when this one is lost: the GPU was
             // reset or unplugged, or its driver updated.

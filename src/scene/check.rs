@@ -1,6 +1,7 @@
 //! Checks for paint, effects, masks and shapes: what serde can't express.
 
 use super::{Adjust, Gradient, Kind, Layer, MaskSource, Paint, Scene, Stroke};
+use crate::telemetry::{Coded as _, codes::ErrorCode};
 
 /// A gradient needs 2+ stops, each at 0–1.
 pub(super) fn gradient(g: &Gradient) -> Result<(), String> {
@@ -141,7 +142,7 @@ fn paint(scene: &Scene, p: &Paint) -> Result<(), String> {
     match p {
         Paint::Gradient(g) => gradient(&g.gradient),
         Paint::Image(i) if !scene.assets.contains_key(&i.image) => {
-            Err(format!("unknown asset {} in fills", i.image))
+            Err(format!("unknown asset {} in fills", i.image)).code(ErrorCode::UnknownAsset)
         }
         Paint::Image(i) if i.tile_scale <= 0.0 => Err("fill tileScale must be > 0".into()),
         Paint::Pattern(pt) if pt.size <= 0.0 => Err("pattern size must be > 0".into()),
@@ -167,13 +168,13 @@ pub(super) fn mask(scene: &Scene, l: &Layer) -> Result<(), String> {
         },
         MaskSource::Path(d) => svg_path(d),
         MaskSource::Image(id) if !scene.assets.contains_key(id) => {
-            Err(format!("unknown asset {id} in mask"))
+            Err(format!("unknown asset {id} in mask")).code(ErrorCode::UnknownAsset)
         }
         MaskSource::Layer(id) => {
             let mut found = false;
             scene.walk(&mut |x| found |= x.id == *id);
             if !found {
-                return Err(format!("mask layer {id} not found"));
+                return Err(format!("mask layer {id} not found")).code(ErrorCode::UnknownLayer);
             }
             if *id == l.id {
                 return Err("a layer can't mask itself".into());

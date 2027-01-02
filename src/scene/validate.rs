@@ -2,6 +2,7 @@
 
 use super::resolve::{ASPECT_CLASSES, UNSTYLABLE, patched};
 use super::{Kind, Layer, Length, MAX_TRACKS, Resize, Scene};
+use crate::telemetry::{Coded as _, codes::ErrorCode};
 
 impl Scene {
     /// Checks invariants serde can't express. Called after every mutation.
@@ -76,6 +77,7 @@ impl Scene {
                         "no size or aspect class {size}; classes: {}",
                         ASPECT_CLASSES.join(", ")
                     ))
+                    .code(ErrorCode::UnknownSize)
                 }
                 .map_err(|e| format!("{}: {e}", l.id));
             }
@@ -297,6 +299,7 @@ impl Scene {
         match &l.kind {
             Kind::Image { asset, .. } if !self.assets.contains_key(asset) => {
                 Err(format!("unknown asset {asset}; assets: {}", self.assets.keys().cloned().collect::<Vec<_>>().join(", ")))
+                    .code(ErrorCode::UnknownAsset)
             }
             Kind::Image { tile_scale, .. } if *tile_scale <= 0.0 => {
                 Err("tileScale must be > 0".into())
@@ -330,7 +333,8 @@ impl Scene {
             } => {
                 if let Some(f) = fill {
                     if !self.assets.contains_key(&f.asset) {
-                        return Err(format!("unknown asset {} in fill", f.asset));
+                        return Err(format!("unknown asset {} in fill", f.asset))
+                            .code(ErrorCode::UnknownAsset);
                     }
                     if f.tile_scale <= 0.0 {
                         return Err("fill tileScale must be > 0".into());
@@ -352,7 +356,8 @@ impl Scene {
                     return Err(format!(
                         "unknown fontFamily {font_family}; available: {}",
                         crate::text::families().join(", ")
-                    ));
+                    ))
+                    .code(ErrorCode::FontUnavailable);
                 }
                 if *font_size <= 0.0 {
                     return Err("fontSize must be > 0".into());

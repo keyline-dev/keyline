@@ -14,6 +14,7 @@ use super::handlers::MAX_VIDEO_BYTES;
 use super::{SceneCreateArgs, Server, err};
 use crate::fetch::{Fetched, MAX_ASSET_BYTES, fetch};
 use crate::scene::{Asset, Color, SCHEMA_VERSION, Scene, SizeSpec};
+use crate::telemetry::{Coded as _, codes::ErrorCode};
 
 /// What a template's relative names resolve against.
 enum Base {
@@ -53,7 +54,9 @@ impl Server {
         let mut kept = Vec::new();
         let (bytes, base) = match (&a.url, &a.path) {
             (Some(url), None) => {
-                let base = Url::parse(url).map_err(|e| format!("bad url {url}: {e}"))?;
+                let base = Url::parse(url)
+                    .map_err(|e| format!("bad url {url}: {e}"))
+                    .code(ErrorCode::UrlRefused)?;
                 let file = fetch(url, &self.store).await.map_err(err)?;
                 kept.extend(file.note);
                 (file.bytes, Base::Url(base))
@@ -66,7 +69,10 @@ impl Server {
                     .unwrap_or_default();
                 (bytes, Base::Dir(dir))
             }
-            _ => return Err("give a template by url or path, not both".into()),
+            _ => {
+                return Err("give a template by url or path, not both".into())
+                    .code(ErrorCode::BadArguments);
+            }
         };
         let Ok(Value::Object(mut t)) = serde_json::from_slice(&bytes) else {
             return Err("the template isn't a scene (a JSON object)".into());
@@ -130,7 +136,8 @@ impl Server {
                 return Err(format!(
                     "no token {k}; the template has: {}",
                     names.join(", ")
-                ));
+                ))
+                .code(ErrorCode::UnknownToken);
             }
             tokens.insert(k, v);
         }

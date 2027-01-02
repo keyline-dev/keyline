@@ -5,6 +5,7 @@
 use serde_json::{Map, Value, json};
 
 use super::names::rename;
+use crate::telemetry::{codes::Correction, corrected};
 
 /// The `filter` of a layer, a style or a `media` change, and of the images
 /// in its `fill`.
@@ -33,11 +34,12 @@ fn filter(f: &mut Map<String, Value>) {
         ("saturation", "saturate"),
         ("hue", "hueRotate"),
     ] {
-        rename(f, from, to);
+        rename(f, from, to, Correction::FilterName);
     }
     // A stop doubles the light: × 2^(1/2.2) on the values `brightness`
     // multiplies, which is within 1% of it.
     if let Some(stops) = number(f, "exposure") {
+        corrected(Correction::FilterExposure);
         let b = f.get("brightness").and_then(Value::as_f64).unwrap_or(1.0);
         let lit = b * 2_f64.powf(stops / 2.2);
         f.insert("brightness".into(), json!((lit * 1000.0).round() / 1000.0));
@@ -46,11 +48,15 @@ fn filter(f: &mut Map<String, Value>) {
     let warm = number(f, "temperature");
     let magenta = number(f, "tint");
     if (warm.is_some() || magenta.is_some()) && !f.contains_key("whiteBalance") {
+        corrected(Correction::FilterWhiteBalance);
         let pair = [warm, magenta].map(|v| slider(v.unwrap_or(0.0)));
         f.insert("whiteBalance".into(), json!(pair));
     }
     for k in ["highlights", "shadows"] {
         if let Some(v) = f.get(k).and_then(Value::as_f64) {
+            if v.abs() > 1.0 {
+                corrected(Correction::FilterSlider);
+            }
             f.insert(k.into(), json!(slider(v)));
         }
     }
@@ -59,6 +65,7 @@ fn filter(f: &mut Map<String, Value>) {
     if let Some(Value::Array(points)) = f.get_mut("curve") {
         let all = || points.iter().filter_map(Value::as_array).flatten();
         if all().filter_map(Value::as_f64).any(|v| v > 1.0) {
+            corrected(Correction::FilterCurveBytes);
             for v in points.iter_mut().filter_map(Value::as_array_mut).flatten() {
                 if let Some(n) = v.as_f64() {
                     *v = json!(n / 255.0);
@@ -69,11 +76,17 @@ fn filter(f: &mut Map<String, Value>) {
     // One range named in the singular, and its fields in HSL words.
     if let Some(Value::Object(colors)) = f.get_mut("colors") {
         for name in ["red", "yellow", "green", "cyan", "blue", "magenta"] {
-            rename(colors, name, &format!("{name}s"));
+            let range = format!("{name}s");
+            rename(colors, name, &range, Correction::FilterColorNames);
         }
         for shift in colors.values_mut().filter_map(Value::as_object_mut) {
-            rename(shift, "hue", "hueRotate");
-            rename(shift, "saturation", "saturate");
+            rename(shift, "hue", "hueRotate", Correction::FilterColorNames);
+            rename(
+                shift,
+                "saturation",
+                "saturate",
+                Correction::FilterColorNames,
+            );
         }
     }
 }
@@ -129,6 +142,7 @@ fn levels(f: &mut Map<String, Value>) {
     }
     // Where the output is half: out = in^(1/gamma).
     let middle = black + (white - black) * 0.5_f64.powf(gamma);
+    corrected(Correction::FilterLevels);
     f.remove("levels");
     f.insert(
         "curve".into(),
