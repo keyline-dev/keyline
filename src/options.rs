@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::gpu::Backend;
 use crate::limits::Limits;
+use crate::photos;
 
 /// What `--help` prints: every flag.
 pub const HELP: &str = "keyline-mcp: a design engine for AI agents: images and video at every size,
@@ -38,6 +39,10 @@ Options:
   --photo-cache <MB>      Memory for decoded images, so a photo is decoded once
                           for all sizes, checks and renders; the least recently
                           used go first (default: 512; 0: keep none)
+  --photo-cache-dir <folder>
+                          Where their pixels are kept in files, for later runs
+                          and for other keyline processes given the same folder
+                          (default: photos/ in the --data folder)
   --max-megapixels <n>    The biggest canvas a size may have (default: 150)
   --max-rows <n>          The most rows one render may have (default: 1000)
   --timeout <s>           The longest one render may take (default: 3600)
@@ -88,9 +93,8 @@ pub struct Options {
     pub jobs: Option<usize>,
     /// `--max-megapixels`, `--max-rows` and `--timeout`.
     pub limits: Limits,
-    /// `--photo-cache`: MB of decoded images to keep (default
-    /// [`crate::render::DEFAULT_PHOTO_CACHE_MB`]; 0: none).
-    pub photo_cache: Option<usize>,
+    /// `--photo-cache` and `--photo-cache-dir`.
+    pub photos: photos::Settings,
     /// `-h`/`--help`: print [`HELP`] and exit.
     pub help: bool,
     /// Arguments that aren't flags: a subcommand and its operands.
@@ -186,7 +190,8 @@ impl Options {
                 "--max-megapixels" => o.limits.megapixels = number(flag, &value()?)?,
                 "--max-rows" => o.limits.rows = number(flag, &value()?)?,
                 "--timeout" => o.limits.timeout = number(flag, &value()?)?,
-                "--photo-cache" => o.photo_cache = Some(number(flag, &value()?)?),
+                "--photo-cache" => o.photos.memory_mb = number(flag, &value()?)?,
+                "--photo-cache-dir" => o.photos.dir = Some(value()?.into()),
                 "--out" => o.out = Some(value()?.into()),
                 "--size" => o.sizes.push(value()?),
                 "--rows" => o.rows = Some(value()?.into()),
@@ -246,6 +251,8 @@ mod tests {
             "0",
             "--timeout=60",
             "--photo-cache=64",
+            "--photo-cache-dir",
+            "/shared",
             "--folder",
             "/a",
             "--no-motion",
@@ -258,7 +265,8 @@ mod tests {
         assert_eq!(o.encoder.as_deref(), Some("software"));
         let limits = (o.limits.megapixels, o.limits.rows, o.limits.timeout);
         assert_eq!(limits, (20, 0, 60));
-        assert_eq!((o.jobs, o.photo_cache), (Some(3), Some(64)));
+        assert_eq!((o.jobs, o.photos.memory_mb), (Some(3), 64));
+        assert_eq!(o.photos.dir, Some("/shared".into()));
         assert_eq!(o.folders, [PathBuf::from("/a")]);
         assert!(o.no_motion && !o.help);
     }
@@ -304,7 +312,7 @@ mod tests {
 
     #[test]
     fn help_states_the_defaults_in_use() {
-        let mb = crate::render::DEFAULT_PHOTO_CACHE_MB;
+        let mb = photos::Settings::default().memory_mb;
         assert!(HELP.contains(&format!("(default: {mb}; 0: keep none)")));
         let l = Limits::default();
         for (flag, n) in [

@@ -64,18 +64,31 @@ fn portable(mcp: &Mcp, reply: &str) -> (String, Vec<Vec<u8>>) {
 }
 
 #[tokio::test]
-async fn memory_and_job_limits_change_no_pixel_and_no_reply() {
+async fn memory_files_and_job_limits_change_no_pixel_and_no_reply() {
     let mut all = Vec::new();
-    // Keeping everything, nothing, and only one photo at a time (6.1 MB);
-    // and drawing one thing at a time.
-    for args in [
-        &[][..],
-        &["--photo-cache", "0"],
-        &["--photo-cache", "7"],
-        &["--jobs", "1"],
-    ] {
-        let name = format!("volume-kept{}", args.concat());
-        let mcp = Mcp::start_args(&name, args).await;
+    // A folder can't be made inside a file, so that server keeps no pixel
+    // files, as on a full disk.
+    let here = tempfile::tempdir().unwrap();
+    std::fs::write(here.path().join("file"), b"").unwrap();
+    let blocked = here.path().join("file").join("photos");
+    let blocked = blocked.to_str().unwrap();
+    // Keeping everything; again after a restart, with the pixel files there;
+    // nothing in memory; no files, and one photo at a time in memory (6.1
+    // MB); and drawing one thing at a time.
+    let cases: [(&str, &[&str]); 6] = [
+        ("first", &[]),
+        ("first", &["--max-rows", "9"]),
+        ("first", &["--photo-cache", "0"]),
+        ("none", &["--photo-cache-dir", blocked]),
+        ("one", &["--photo-cache-dir", blocked, "--photo-cache", "7"]),
+        ("jobs", &["--jobs", "1"]),
+    ];
+    for (data, args) in cases {
+        let again = data == "first" && !all.is_empty();
+        let data = here.path().join(data);
+        let warm = data.join("photos").is_dir();
+        let mcp = Mcp::start_with(data.clone(), args).await;
+        assert_eq!(warm, again);
         let id = busy_scene(&mcp).await;
         let mut got = Vec::new();
         for _ in 0..2 {
@@ -98,7 +111,9 @@ async fn memory_and_job_limits_change_no_pixel_and_no_reply() {
             .ok("scene_describe", json!({"sceneId": id, "full": true}))
             .await;
         all.push((args, got, checks.replace(&id, "")));
-        mcp.stop().await;
+        mcp.shut_down().await;
+        let files = std::fs::read_dir(data.join("photos")).map_or(0, Iterator::count);
+        assert_eq!(files > 0, !args.contains(&blocked), "{args:?}");
     }
     let (_, kept, kept_checks) = &all[0];
     for (args, got, checks) in &all[1..] {

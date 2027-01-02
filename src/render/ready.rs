@@ -12,7 +12,7 @@ use anyhow::Result;
 use skia_safe::{Canvas, Image, utils::new_null_canvas};
 
 use super::adjust::Levels;
-use super::photos::Made;
+use crate::photos::Made;
 use crate::scene::Key;
 
 /// Everything one draw has made so far.
@@ -67,6 +67,25 @@ impl Ready {
         self.stage == Stage::Preparing
     }
 
+    /// Keeps photo or look `name` for the rest of this draw.
+    pub(super) fn keep(&mut self, name: &str, image: &Image) {
+        self.load(image);
+        self.photos.insert(name.to_owned(), image.clone());
+    }
+
+    /// Before a turn on the GPU, reads `image`'s pixels from disk if they
+    /// aren't in memory: a mapped file's are otherwise read as they're used.
+    fn load(&self, image: &Image) {
+        if self.is_preparing()
+            && let Some(pixels) = image.peek_pixels().and_then(|p| p.bytes())
+        {
+            // The smallest memory page there is; one byte brings all of it.
+            pixels.iter().step_by(4096).for_each(|b| {
+                std::hint::black_box(*b);
+            });
+        }
+    }
+
     /// Called before anything slow is made. A miss here would stall every
     /// other GPU render, so it's a bug, though the picture is still right.
     pub(super) fn making(&self, what: &str) {
@@ -92,6 +111,7 @@ impl Ready {
         }
         self.making(name);
         let image = make()?;
+        self.load(&image);
         self.images.insert(key, image.clone());
         Ok(image)
     }

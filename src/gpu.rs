@@ -226,7 +226,7 @@ fn on_gpu(
 /// Lets `context` keep every photo kept decoded, a third more with its smaller
 /// copies, so none is uploaded again; at least Skia's own limit.
 fn with_room(mut context: gpu::DirectContext) -> gpu::DirectContext {
-    let photos = crate::render::photo_cache_bytes() / 3 * 4;
+    let photos = crate::photos::memory_bytes() / 3 * 4;
     let limit = context.resource_cache_limit().max(photos);
     context.set_resource_cache_limit(limit);
     context

@@ -4,7 +4,7 @@
 use anyhow::Context as _;
 use keyline_mcp::options::{HELP, Options};
 use keyline_mcp::server::{RenderFile, Server};
-use keyline_mcp::{fonts, limits, local::AllowedDirs, render, store::Store, text, turns, video};
+use keyline_mcp::{fonts, limits, local::AllowedDirs, photos, store::Store, text, turns, video};
 use rmcp::ServiceExt;
 
 #[tokio::main]
@@ -76,9 +76,10 @@ async fn main() -> anyhow::Result<()> {
     if let Some(n) = o.jobs {
         turns::limit_jobs(n);
     }
-    if let Some(mb) = o.photo_cache {
-        render::keep_photos(mb);
-    }
+    o.photos
+        .dir
+        .get_or_insert_with(|| store.root().join("photos"));
+    photos::configure(o.photos);
     video::configure(video::Settings {
         ffmpeg: o.ffmpeg,
         encoder: o.encoder,

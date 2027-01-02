@@ -11,7 +11,6 @@ mod lut;
 mod mask;
 mod output;
 mod paint;
-mod photos;
 mod ready;
 
 /// The outline a frame's `combine` makes of its children, in layout px.
@@ -59,6 +58,8 @@ mod adjust_tests;
 #[cfg(test)]
 mod gpu_tests;
 #[cfg(test)]
+mod mapped_tests;
+#[cfg(test)]
 mod paint_tests;
 mod rough;
 mod shape;
@@ -82,12 +83,12 @@ use skia_safe::{
 
 use crate::gpu::{self, Backend};
 use crate::layout::{Placed, layout};
+use crate::photos::Made;
 use crate::scene::{BlendMode, Fit, Kind, Layer, Mask, MaskSource, OneOrMany, Scene, Size, Stroke};
 
 use image::{CENTER, image_rect, svg_image};
 use output::encode_png;
 use paint::{sk_blend, sk_color, sk_rect};
-use photos::Made;
 use ready::Ready;
 
 pub use adjust::colorfulness;
@@ -96,8 +97,6 @@ pub use effects::matrix;
 pub use image::{aim, image_crop, image_scale, raster_size, svg_size};
 pub use lut::{is_cube, parse as parse_lut};
 pub use output::{Cell, Encoded, Format, contact_sheet, encode, render_pdf};
-pub(crate) use photos::photo_cache_bytes;
-pub use photos::{DEFAULT_MB as DEFAULT_PHOTO_CACHE_MB, keep_photos};
 pub use text_extras::{curve_sagitta, leader_clashes};
 
 /// Largest side, in pixels, an SVG is rasterized at.

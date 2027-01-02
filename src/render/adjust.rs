@@ -10,9 +10,9 @@ use skia_safe::{
 };
 
 use super::css_filter::css_filter;
-use super::photos::{Made, PHOTOS};
 use super::{Ctx, PDF_PX, effects, image};
 use crate::layout::Rect;
+use crate::photos::{self, Made};
 use crate::scene::{Adjust, Color, Hues, Key};
 
 /// Rec. 709 luma weights, red, green, blue.
@@ -33,7 +33,6 @@ impl Ctx<'_> {
             let dots = if self.pdf { PDF_PX } else { self.px };
             // A clip's frame is another image each time; a file's isn't.
             let file = self.scene.assets.get(asset).filter(|a| a.clip.is_none());
-            let file = file.map(|a| self.assets_dir.join(&a.sha256));
             sharpen_paint(paint, dots, |img, width| {
                 let made = Made::Sharpened {
                     from: (img.width(), img.height()),
@@ -41,8 +40,9 @@ impl Ctx<'_> {
                     by: a.sharpen.to_bits(),
                 };
                 let make = || sharpen(&image::at_most(img, width), a.sharpen);
-                self.ready.image(asset, made.clone(), || match file {
-                    Some(file) => PHOTOS.get(&(file, made), make),
+                let key = file.and_then(|a| photos::Key::new(&a.sha256, made.clone()));
+                self.ready.image(asset, made, || match &key {
+                    Some(key) => photos::shared().get(key, make),
                     None => make(),
                 })
             })?;

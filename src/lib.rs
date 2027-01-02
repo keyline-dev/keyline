@@ -12,6 +12,7 @@ pub mod local;
 pub mod memory;
 pub mod ops;
 pub mod options;
+pub mod photos;
 pub mod render;
 pub mod reuse;
 pub mod scene;

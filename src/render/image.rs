@@ -12,9 +12,9 @@ use skia_safe::{
 };
 
 use super::paint::sk_rect;
-use super::photos::{Made, PHOTOS};
 use super::{Ctx, MAX_SVG_PX};
 use crate::layout::Rect;
+use crate::photos::{self, Key, Made};
 use crate::scene::{Asset, Crop, Fit, Scene};
 
 impl Ctx<'_> {
@@ -85,12 +85,12 @@ impl Ctx<'_> {
         }
         self.ready.making(id);
         let img = open(id, a, self.assets_dir, None, self.pdf)?;
-        self.ready.photos.insert(id.to_owned(), img.clone());
+        self.ready.keep(id, &img);
         Ok(img)
     }
 }
 
-/// Asset `id`'s file decoded, or as [`PHOTOS`] kept it: a photo, a look's
+/// Asset `id`'s file decoded, or as [`photos`] kept it: a photo, a look's
 /// color strip, or an SVG rasterized at `svg_px`. A PDF embeds a photo's own
 /// bytes, which decoded pixels no longer have, so `pdf` leaves it encoded.
 fn open(
@@ -104,10 +104,10 @@ fn open(
     let path = assets_dir.join(&a.sha256);
     // Opened even when its image is kept: a file gone from the store is an
     // error each time, not only once the image is forgotten.
-    let mut file = std::fs::File::open(&path).with_context(missing)?;
-    let mut bytes = || {
+    let file = std::fs::File::open(&path).with_context(missing)?;
+    let bytes = || {
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).with_context(missing)?;
+        (&file).read_to_end(&mut bytes).with_context(missing)?;
         anyhow::Ok(bytes)
     };
     let encoded = |bytes: &[u8]| {
@@ -118,7 +118,7 @@ fn open(
         return encoded(&bytes()?);
     }
     let made = svg_px.map_or(Made::Decoded, |(w, h)| Made::Raster(w, h));
-    PHOTOS.get(&(path, made), || {
+    let decode = || {
         let bytes = bytes()?;
         if let Some((w, h)) = svg_px {
             return svg_image(&bytes, w, h).with_context(|| format!("asset {id}"));
@@ -129,12 +129,16 @@ fn open(
         let lazy = encoded(&bytes)?;
         // `from_encoded` decodes when drawn; this decodes now, once.
         Ok(lazy.make_raster_image(None, None).unwrap_or(lazy))
-    })
+    };
+    match Key::new(&a.sha256, made) {
+        Some(key) => photos::shared().get(&key, decode),
+        None => decode(),
+    }
 }
 
 /// Every raster asset of `scene` decoded, by id, to seed each frame of an
 /// animation: a photo then decodes once, not once per frame, even one too
-/// big for [`PHOTOS`] to keep. Assets that fail to decode are left out, so
+/// big for [`photos`] to keep. Assets that fail to decode are left out, so
 /// drawing reports them.
 pub(super) fn decoded(scene: &Scene, assets_dir: &Path) -> HashMap<String, Image> {
     scene
