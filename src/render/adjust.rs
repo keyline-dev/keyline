@@ -3,6 +3,8 @@
 //! functions as one color matrix. Sharpening needs a pixel's neighbors, so it
 //! redraws the image; halftones are a shader over the image's.
 
+use std::path::PathBuf;
+
 use anyhow::{Result, anyhow};
 use skia_safe::{
     ColorFilter, Data, FilterMode, Image, MipmapMode, Paint, RuntimeEffect, SamplingOptions,
@@ -10,6 +12,7 @@ use skia_safe::{
 };
 
 use super::css_filter::css_filter;
+use super::photos::{Made, PHOTOS};
 use super::{Ctx, PDF_PX, effects, image};
 use crate::layout::Rect;
 use crate::scene::{Adjust, Color, Hues, Key};
@@ -30,7 +33,10 @@ impl Ctx<'_> {
     ) -> Result<()> {
         if a.sharpen > 0.0 {
             let dots = if self.pdf { PDF_PX } else { self.px };
-            sharpen_paint(paint, a.sharpen, dots)?;
+            // A clip's frame is another image each time; a file's isn't.
+            let file = self.scene.assets.get(asset).filter(|a| a.clip.is_none());
+            let file = file.map(|a| self.assets_dir.join(&a.sha256));
+            sharpen_paint(paint, a.sharpen, dots, file)?;
         }
         if a.halftone <= 0.0 {
             if let Some(f) = self.color_filter(a, asset)? {
@@ -444,13 +450,25 @@ pub(super) fn sharpen(img: &Image, by: f32) -> Result<Image> {
 
 /// Sharpens the image `paint` shows, as it lands at `dots` pixels per layer
 /// px: a shader over the shrunk image would read the full-size one on the
-/// CPU, without mipmaps, and sharpen noise.
-fn sharpen_paint(paint: &mut Paint, by: f32, dots: f32) -> Result<()> {
+/// CPU, without mipmaps, and sharpen noise. The result is kept when the image
+/// is of a `file`: sharpening takes many times longer than drawing.
+fn sharpen_paint(paint: &mut Paint, by: f32, dots: f32, file: Option<PathBuf>) -> Result<()> {
     let Some((img, to_drawn, modes)) = paint.shader().and_then(|s| s.image()) else {
         return Ok(());
     };
     let drawn = img.width() as f32 * to_drawn.scale_x() * dots;
-    let sharp = sharpen(&image::at_most(&img, drawn), by)?;
+    let make = || sharpen(&image::at_most(&img, drawn), by);
+    let sharp = match file {
+        Some(file) => {
+            let made = Made::Sharpened {
+                from: (img.width(), img.height()),
+                width: drawn.to_bits(),
+                by: by.to_bits(),
+            };
+            PHOTOS.get(&(file, made), make)?
+        }
+        None => make()?,
+    };
     let mut matrix = to_drawn;
     matrix.pre_scale(
         (

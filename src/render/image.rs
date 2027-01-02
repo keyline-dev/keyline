@@ -12,7 +12,7 @@ use skia_safe::{
 };
 
 use super::paint::sk_rect;
-use super::photos::PHOTOS;
+use super::photos::{Made, PHOTOS};
 use super::{Ctx, MAX_SVG_PX};
 use crate::layout::Rect;
 use crate::scene::{Asset, Crop, Fit, Scene};
@@ -113,7 +113,8 @@ fn open(
     if pdf && !a.lut && svg_px.is_none() {
         return encoded(&bytes()?);
     }
-    PHOTOS.get(&(path, svg_px), || {
+    let made = svg_px.map_or(Made::Decoded, |(w, h)| Made::Raster(w, h));
+    PHOTOS.get(&(path, made), || {
         let bytes = bytes()?;
         if let Some((w, h)) = svg_px {
             return svg_image(&bytes, w, h).with_context(|| format!("asset {id}"));

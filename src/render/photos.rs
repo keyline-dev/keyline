@@ -29,9 +29,25 @@ pub(crate) fn photo_cache_bytes() -> usize {
     *CAP.get_or_init(|| DEFAULT_MB << 20)
 }
 
-/// What a decoded image is of: a file named by its content's hash, and the
-/// pixel size an SVG is rasterized at.
-pub(super) type Key = (PathBuf, Option<(u32, u32)>);
+/// What a kept image is: a file, named by its content's hash, and what was
+/// made of it.
+pub(super) type Key = (PathBuf, Made);
+
+/// What an image was made of its file.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum Made {
+    /// A photo's pixels, or a look's strip.
+    Decoded,
+    /// An SVG at this pixel size.
+    Raster(u32, u32),
+    /// The image `from` px big, shrunk to the `width` it's drawn at and
+    /// sharpened `by`; both as a float's bits.
+    Sharpened {
+        from: (i32, i32),
+        width: u32,
+        by: u32,
+    },
+}
 
 /// An image once it's decoded. Whoever decodes it holds the lock, so others
 /// wanting it wait for that one instead of decoding their own.
@@ -154,7 +170,7 @@ mod tests {
     }
 
     fn key(name: &str) -> Key {
-        (name.into(), None)
+        (name.into(), Made::Decoded)
     }
 
     /// Whether `photos` has `name` without decoding it.
@@ -169,7 +185,9 @@ mod tests {
         let again = photos.get(&key("a"), || panic!("decoded twice")).unwrap();
         assert_eq!(first.unique_id(), again.unique_id());
         // The same file at another raster size is another image.
-        let sized = photos.get(&("a".into(), Some((5, 5))), image).unwrap();
+        let sized = photos
+            .get(&("a".into(), Made::Raster(5, 5)), image)
+            .unwrap();
         assert_ne!(first.unique_id(), sized.unique_id());
     }
 
