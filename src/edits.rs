@@ -62,8 +62,10 @@ mod tests {
 
     use super::*;
 
-    /// Whether `second` gets its turn at `id` while `first` has one at "ad".
+    /// Whether `second` waits for its turn at `id` while `first` has one at
+    /// "ad". One that isn't held up gets a busy machine's time to start.
     fn waits(first: &Edits, second: &Edits, id: &str) -> bool {
+        let patience = Duration::from_millis(if id == "ad" { 300 } else { 20_000 });
         let turn = first.turn("ad");
         let (done, got) = channel();
         std::thread::scope(|s| {
@@ -71,7 +73,7 @@ mod tests {
                 let _turn = second.turn(id);
                 done.send(()).unwrap();
             });
-            let waited = got.recv_timeout(Duration::from_millis(300)).is_err();
+            let waited = got.recv_timeout(patience).is_err();
             drop(turn);
             if waited {
                 got.recv_timeout(Duration::from_secs(20))

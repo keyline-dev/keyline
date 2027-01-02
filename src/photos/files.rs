@@ -27,7 +27,7 @@ const SMALLEST: usize = 1 << 20;
 const MADE_BY: &str = concat!(
     "layout 1, keyline ",
     env!("CARGO_PKG_VERSION"),
-    ", skia-safe 0.153.3, resvg 0.48.1"
+    ", skia-safe 0.159.0, resvg 0.51.0"
 );
 
 /// What the temporary files' names start with.
